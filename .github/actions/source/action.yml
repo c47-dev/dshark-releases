@@ -1,0 +1,27 @@
+name: Read approved source revision
+description: Check out the specified release revision with an installation token
+inputs:
+  app-id: {required: true, description: Read-only source App ID}
+  private-key: {required: true, description: Source App signing key}
+  revision: {required: true, description: Exact private repository commit}
+runs:
+  using: composite
+  steps:
+    - uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
+      id: reader
+      with:
+        app-id: ${{ inputs.app-id }}
+        private-key: ${{ inputs.private-key }}
+        owner: c47-dev
+        repositories: dshark
+        permission-contents: read
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        repository: c47-dev/dshark
+        ref: ${{ inputs.revision }}
+        token: ${{ steps.reader.outputs.token }}
+        path: source
+        persist-credentials: false
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: 24
