@@ -158,6 +158,7 @@ jobs:
           checked desktop-dependencies deps-app.log npm --prefix app ci --no-audit --no-fund
           if [[ $RUNNER_LABEL == macos-26 ]]; then
             test "$(uname -m)" = arm64
+            checked app-build app-build.log npm --prefix app run prepare-package
             checked app-tests app-tests.log env -u DSHARK_RELEASE_BUILD -u DSHARK_RELEASE_IMAGE -u DSHARK_BASE_URL npm --prefix app test
             checked web-tests web-tests.log env -u DSHARK_RELEASE_BUILD -u DSHARK_RELEASE_IMAGE -u DSHARK_BASE_URL node --test 'web/*.test.mjs'
           fi
