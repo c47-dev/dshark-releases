@@ -111,7 +111,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [windows-2025, macos-15, macos-26-intel, ubuntu-24.04]
+        runner: [windows-2025, macos-26, macos-26-intel, ubuntu-24.04]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -132,7 +132,7 @@ jobs:
         run: |
           npm --prefix dshark ci --no-audit --no-fund >deps-plugin.log 2>&1
           npm --prefix app ci --no-audit --no-fund >deps-app.log 2>&1
-          if [[ $RUNNER_LABEL == macos-15 ]]; then
+          if [[ $RUNNER_LABEL == macos-26 ]]; then
             test "$(uname -m)" = arm64
             (cd app && npm test) > app-tests.log 2>&1
             node --test 'web/*.test.mjs' > web-tests.log 2>&1
