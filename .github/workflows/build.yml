@@ -130,15 +130,26 @@ jobs:
           DSHARK_BASE_URL: https://dshark.c47.dev
           RUNNER_LABEL: ${{ matrix.runner }}
         run: |
-          npm --prefix dshark ci --no-audit --no-fund >deps-plugin.log 2>&1
-          npm --prefix app ci --no-audit --no-fund >deps-app.log 2>&1
+          checked() {
+            local stage="$1" log="$2"
+            shift 2
+            echo "Starting $stage"
+            if "$@" >"$log" 2>&1; then
+              echo "Completed $stage"
+            else
+              echo "::error::$stage failed"
+              return 1
+            fi
+          }
+          checked plugin-dependencies deps-plugin.log npm --prefix dshark ci --no-audit --no-fund
+          checked desktop-dependencies deps-app.log npm --prefix app ci --no-audit --no-fund
           if [[ $RUNNER_LABEL == macos-26 ]]; then
             test "$(uname -m)" = arm64
-            (cd app && npm test) > app-tests.log 2>&1
-            node --test 'web/*.test.mjs' > web-tests.log 2>&1
+            checked app-tests app-tests.log npm --prefix app test
+            checked web-tests web-tests.log node --test 'web/*.test.mjs'
           fi
           cd app
-          npm run dist -- -c.publish.provider=generic -c.publish.url=https://github.com/c47-dev/dshark-releases/releases/latest/download >desktop-build.log 2>&1
+          checked desktop-package desktop-build.log npm run dist -- -c.publish.provider=generic -c.publish.url=https://github.com/c47-dev/dshark-releases/releases/latest/download
           mkdir -p ../../installers
           cd dist-pack
           case "$RUNNER_LABEL" in
@@ -147,7 +158,7 @@ jobs:
             macos-*) files=("DSHark-$VERSION-mac-arm64.zip");;
             ubuntu-*) files=("DSHark-$VERSION-linux-x86_64.AppImage" "DSHark-$VERSION-linux-amd64.deb" latest-linux.yml);;
           esac
-          for f in "${files[@]}"; do test -s "$f"; cp "$f" ../../../installers/; done
+          for f in "${files[@]}"; do test -s "$f" || { echo "::error::Expected installer missing: $f"; exit 1; }; cp "$f" ../../../installers/; done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: installers-${{ matrix.runner }}
