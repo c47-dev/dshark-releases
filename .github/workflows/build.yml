@@ -212,4 +212,4 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/releases/$(gh release view "v$VERSION" --json databaseId --jq .databaseId)/assets?per_page=100" > "$RUNNER_TEMP/assets.json"
           jq -e --slurpfile assets "$RUNNER_TEMP/assets.json" 'all(.installers[]; . as $i | any($assets[0][]; .name == $i.name and .digest == $i.digest))' metadata/dshark-release.json
           gh release edit "v$VERSION" --draft=false --latest
-          curl -fsSL "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/latest" | jq -e --arg tag "v$VERSION" '.tag_name == $tag'
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" | jq -e --arg tag "v$VERSION" '.tag_name == $tag and .draft == false and .prerelease == false'
