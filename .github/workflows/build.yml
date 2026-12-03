@@ -145,8 +145,8 @@ jobs:
           checked desktop-dependencies deps-app.log npm --prefix app ci --no-audit --no-fund
           if [[ $RUNNER_LABEL == macos-26 ]]; then
             test "$(uname -m)" = arm64
-            checked app-tests app-tests.log npm --prefix app test
-            checked web-tests web-tests.log node --test 'web/*.test.mjs'
+            checked app-tests app-tests.log env -u DSHARK_RELEASE_BUILD -u DSHARK_RELEASE_IMAGE -u DSHARK_BASE_URL npm --prefix app test
+            checked web-tests web-tests.log env -u DSHARK_RELEASE_BUILD -u DSHARK_RELEASE_IMAGE -u DSHARK_BASE_URL node --test 'web/*.test.mjs'
           fi
           cd app
           checked desktop-package desktop-build.log npm run dist -- -c.publish.provider=generic -c.publish.url=https://github.com/c47-dev/dshark-releases/releases/latest/download
