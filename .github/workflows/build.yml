@@ -137,6 +137,19 @@ jobs:
             if "$@" >"$log" 2>&1; then
               echo "Completed $stage"
             else
+              if [[ $stage == app-tests || $stage == web-tests ]]; then
+                node --input-type=module - "$log" <<'JS'
+          import { readFileSync } from 'node:fs'
+          import { createHash } from 'node:crypto'
+          const output = readFileSync(process.argv[2], 'utf8')
+          for (const line of output.split(/\r?\n/u)) {
+            if (/^ℹ (tests|pass|fail|cancelled|skipped) \d+$/u.test(line)) console.log(line)
+            const failure = /^✖ (.+?)(?: \([\d.]+ms\))?$/u.exec(line)
+            if (failure) console.log('failed test fingerprint: ' + createHash('sha256').update(failure[1]).digest('hex'))
+          }
+          if (/Temporary cleanup (?:is waiting|could not confirm)/u.test(output)) console.log('Owned process cleanup incomplete')
+          JS
+              fi
               echo "::error::$stage failed"
               return 1
             fi
