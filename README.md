@@ -1,2 +1,25 @@
-# dshark-releases
-Public downloads for DSHark
+# DSHark
+
+Keep one conversation with your personal assistant, even when the work spans several projects. Talk to the **Chief** in Chat. Give an ongoing project its own instructions, working folder and tools, then return to Chat for the result.
+
+[Browse releases and downloads](https://github.com/c47-dev/dshark-releases/releases)
+
+## Choose your download
+
+Open a published release and use its **Download** table. On a Mac, check **Apple menu → About This Mac** to see whether you have an Apple chip or an Intel processor. On Windows or Linux, match the installer to your operating system and architecture. The table lists the packages available for that release.
+
+If the Releases page is empty, a public download has yet to be published. When a release includes `SHA256SUMS.txt`, you can compare the checksum of your installer against its entry.
+
+## Already using DSHark?
+
+In versions with instance updates, open **Settings & Profile → Help & About → Check for updates**. Web and desktop both check the DSHark instance you are connected to. When a newer release is available, an authorized owner can confirm installation. Other people sharing that instance will use the updated version too.
+
+## 中文
+
+在 **Chat** 跟 Chief 延續同一段對話，把需要長期跟進的工作放進 **Projects**。每個項目都可以有自己的指示、工作資料夾和工具；回到 Chat 就能接續討論結果。
+
+前往 **Releases**，在版本頁的下載表選擇適合你電腦的安裝檔。Mac 用戶可以在「關於這部 Mac」查看是 Apple 晶片還是 Intel 處理器。若版本頁尚未列出發行版本，即代表公開下載仍未推出。
+
+使用支援實例更新的版本時，可在「設定與個人資料 → 說明與關於」檢查更新。Web 和桌面版都會檢查目前連接的 DSHark 實例；有新版時，由獲授權的擁有人確認安裝。
+
+DSHark is an independent project built on DeepSeek Harness. This repository hosts public distribution material. The development repository is private.
