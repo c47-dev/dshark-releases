@@ -127,7 +127,7 @@ jobs:
         env:
           DSHARK_RELEASE_BUILD: '1'
           DSHARK_RELEASE_IMAGE: ${{ needs.index.outputs.image }}
-          DSHARK_BASE_URL: https://dshark.c47.dev
+          DSHARK_BASE_URL: http://127.0.0.1:54321
           RUNNER_LABEL: ${{ matrix.runner }}
         run: |
           checked() {
