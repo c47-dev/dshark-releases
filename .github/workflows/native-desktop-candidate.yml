@@ -112,7 +112,8 @@ jobs:
             const kinds = [...new Set(failure.match(/\b(?:AssertionError|TypeError|SyntaxError|ReferenceError|ERR_ASSERTION|ERR_MODULE_NOT_FOUND|ERR_TEST_FAILURE|EBUSY|EPERM|EACCES|ENOENT|EINVAL|ENOTEMPTY|ETIMEDOUT|EPIPE|ECONNREFUSED|LOCAL_AGENT_ANALYSIS|LOCAL_AGENT_ISOLATION)\b/gu) ?? [])]
             const title = failure.split(/\r?\n/u)[0].replace(/^✖ /u, '').replace(/ \([0-9.]+ms\)$/u, '').replaceAll('\\', '/')
             const id = createHash('sha256').update(title).digest('hex').slice(0, 16)
-            console.log('Failure diagnostic #' + (index + 1) + ' id=' + id + ' class=' + (kinds.join(', ') || 'unclassified'))
+            const location = failure.match(/\.test\.[cm]?js:(\d+):(\d+)/u)
+            console.log('Failure diagnostic #' + (index + 1) + ' id=' + id + ' class=' + (kinds.join(', ') || 'unclassified') + (location ? ' line=' + location[1] : ''))
           }
           JS
               fi
