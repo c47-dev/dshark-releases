@@ -54,6 +54,11 @@ jobs:
             if "$@" >"$RUNNER_TEMP/$stage.log" 2>&1; then
               echo "Completed $stage"
             else
+              if [ "$stage" = native-app-unit-tests ]; then
+                # Test titles and aggregate counts are synthetic QA evidence;
+                # do not upload the raw private-source stack traces or logs.
+                grep -E '^(ℹ (tests|pass|fail|cancelled|skipped) [0-9]+|✖ [^[:cntrl:]]{1,180})$' "$RUNNER_TEMP/$stage.log" | head -40 || true
+              fi
               # Never print arbitrary private source or build configuration.
               echo "::error::$stage failed"
               return 1
