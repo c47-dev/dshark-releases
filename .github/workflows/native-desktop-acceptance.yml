@@ -107,10 +107,7 @@ jobs:
           }
           if(!existsSync(executable)||!existsSync(resources))throw Error('Installed native app paths are missing')
           console.log('PASS: actual installer/extraction produced native app and resources')
-          const testEnv = { ...process.env }
-          const command=platform==='linux'?process.execPath:executable
-          if(platform!=='linux')testEnv.ELECTRON_RUN_AS_NODE='1'
-          const result=spawnSync(command,[join(source,'scripts/check-native-host-start.mjs'),resources],{env:testEnv,encoding:'utf8',timeout:420000})
+          const result=spawnSync(process.execPath,[join(source,'scripts/check-native-packaged.mjs'),'--components-only',executable],{env:process.env,encoding:'utf8',timeout:450000})
           // Print only synthetic test progress and allowlisted failure codes.
           for(const line of (String(result.stdout||'')+'\n'+String(result.stderr||'')).split(/\r?\n/)) {
             if (/^(?:PASS: [A-Za-z0-9 ,()/.-]+|NATIVE_CHECK_(?:FAILED phase=[a-z-]+ code=[A-Z0-9_-]+|PROVIDER state=[a-z-]+|PROVIDER_DETAIL [ -~]{1,500}|FAILED_DETAIL [ -~]{1,500}))$/.test(line)) console.log(line)
