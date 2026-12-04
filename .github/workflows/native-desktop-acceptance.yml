@@ -124,7 +124,7 @@ jobs:
               'openbox >/dev/null 2>&1 & wm=$!; trap "kill $wm 2>/dev/null || true" EXIT; export NO_AT_BRIDGE=0 ACCESSIBILITY_ENABLED=1; gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.a11y.Bus.GetAddress >/dev/null || exit 1; sleep 2; "$@"',
               'native-qa',process.execPath,script,executable] : [script,executable]
             const gui=spawnSync(guiCommand,guiArgs,{env:process.env,encoding:'utf8',timeout:300000})
-            for(const line of String(gui.stdout||'').split(/\r?\n/))if(/^NATIVE_GUI_(?:PASS|FAIL) [ -~]{1,500}$/.test(line))console.log(line)
+            for(const line of String(gui.stdout||'').split(/\r?\n/))if(/^NATIVE_GUI_(?:PASS|FAIL|DIAGNOSTIC) [ -~]{1,500}$/.test(line))console.log(line)
             if(gui.status!==0||!String(gui.stdout).includes('NATIVE_GUI_PASS'))throw Error('Native GUI acceptance failed')
           }
           if(process.env.QA_MODE==='ego'){
