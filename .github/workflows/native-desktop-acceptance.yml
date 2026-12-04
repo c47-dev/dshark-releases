@@ -103,7 +103,7 @@ jobs:
           const result=spawnSync(command,[join(source,'scripts/check-native-host-start.mjs'),resources],{env:testEnv,encoding:'utf8',timeout:300000})
           // Print only synthetic test progress and allowlisted failure codes.
           for(const line of (String(result.stdout||'')+'\n'+String(result.stderr||'')).split(/\r?\n/)) {
-            if (/^(?:PASS: [A-Za-z0-9 ,()/.-]+|NATIVE_CHECK_(?:FAILED phase=[a-z-]+ code=[A-Z0-9_-]+|PROVIDER state=[a-z-]+))$/.test(line)) console.log(line)
+            if (/^(?:PASS: [A-Za-z0-9 ,()/.-]+|NATIVE_CHECK_(?:FAILED phase=[a-z-]+ code=[A-Z0-9_-]+|PROVIDER state=[a-z-]+|PROVIDER_DETAIL [ -~]{1,500}))$/.test(line)) console.log(line)
           }
           if(result.status!==0)throw Error('Installed native Host diagnostics failed: '+(result.error?.code||result.status))
           if(!String(result.stdout).includes('PASS: packaged native DSH Host readiness'))throw Error('Missing installed Host readiness evidence')
