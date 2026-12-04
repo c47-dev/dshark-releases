@@ -6,6 +6,12 @@ on:
         description: Exact DSHark source commit
         required: true
         type: string
+      runner:
+        description: Build all platforms or a selected native runner
+        required: true
+        default: all
+        type: choice
+        options: [all, windows-2025, macos-26, macos-26-intel, ubuntu-24.04]
 permissions:
   contents: read
 jobs:
@@ -13,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [windows-2025, macos-26, macos-26-intel, ubuntu-24.04]
+        runner: ${{ inputs.runner == 'all' && fromJSON('["windows-2025","macos-26","macos-26-intel","ubuntu-24.04"]') || fromJSON(format('["{0}"]', inputs.runner)) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     defaults:
