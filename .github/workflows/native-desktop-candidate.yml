@@ -55,6 +55,27 @@ jobs:
           checked plugin-dependencies npm --prefix dshark ci --no-audit --no-fund
           checked desktop-dependencies npm --prefix app ci --no-audit --no-fund
           checked packaging npm --prefix app run dist -- -c.publish.provider=generic -c.publish.url=https://github.com/c47-dev/dshark-releases/releases/latest/download
+      - name: Collect build-only native artifacts for verification
+        working-directory: source/app/dist-pack
+        env:
+          RUNNER_LABEL: ${{ matrix.runner }}
+        run: |
+          set -euo pipefail
+          mkdir -p ../../../native-installers
+          case "$RUNNER_LABEL" in
+            windows-*) files=("DSHark-0.0.10-win-x64.exe");;
+            *-intel) files=("DSHark-0.0.10-mac-x64.zip");;
+            macos-*) files=("DSHark-0.0.10-mac-arm64.zip");;
+            ubuntu-*) files=("DSHark-0.0.10-linux-x86_64.AppImage" "DSHark-0.0.10-linux-amd64.deb");;
+          esac
+          for f in "${files[@]}"; do test -s "$f"; cp "$f" ../../../native-installers/; done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-build-only-${{ matrix.runner }}
+          path: native-installers/*
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
       - name: Exercise packaged native Host and inspect bundled runtime
         working-directory: source/app
         run: |
@@ -81,28 +102,10 @@ jobs:
           }
           if (!existsSync(resources) || !existsSync(command)) throw new Error('Packaged native runtime not found')
           const result = spawnSync(command, [resolve('scripts/check-native-host-start.mjs'), resources], { env, encoding: 'utf8', timeout: 240000 })
-          if (result.status !== 0) throw new Error('Packaged native Host check failed')
+          for (const line of (String(result.stdout||'')+'\n'+String(result.stderr||'')).split(/\r?\n/)) {
+            if (/^(?:PASS: [A-Za-z0-9 ,()/.-]+|NATIVE_CHECK_(?:FAILED phase=[a-z-]+ code=[A-Z0-9_-]+|PROVIDER state=[a-z-]+))$/.test(line)) console.log(line)
+          }
+          if (result.status !== 0) throw new Error('Packaged native Host check failed: '+(result.error?.code||result.status))
           if (!result.stdout.includes('PASS: packaged native DSH Host readiness')) throw new Error('Missing native Host readiness evidence')
           console.log('PASS: packaged native Host (not full GUI E2E)')
           JS
-      - name: Collect verified native build artifacts
-        working-directory: source/app/dist-pack
-        env:
-          RUNNER_LABEL: ${{ matrix.runner }}
-        run: |
-          set -euo pipefail
-          mkdir -p ../../../native-installers
-          case "$RUNNER_LABEL" in
-            windows-*) files=("DSHark-0.0.10-win-x64.exe");;
-            *-intel) files=("DSHark-0.0.10-mac-x64.zip");;
-            macos-*) files=("DSHark-0.0.10-mac-arm64.zip");;
-            ubuntu-*) files=("DSHark-0.0.10-linux-x86_64.AppImage" "DSHark-0.0.10-linux-amd64.deb");;
-          esac
-          for f in "${files[@]}"; do test -s "$f"; cp "$f" ../../../native-installers/; done
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: native-build-only-${{ matrix.runner }}
-          path: native-installers/*
-          if-no-files-found: error
-          retention-days: 3
-          compression-level: 0
