@@ -153,7 +153,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb xauth openbox dbus-x11 at-spi2-core libglib2.0-bin zenity
+          sudo apt-get install -y -qq xvfb xauth openbox dbus-x11 at-spi2-core libglib2.0-bin
       - name: Install the actual native artifact and run isolated acceptance
         env:
           QA_MODE: ${{ inputs.mode }}
