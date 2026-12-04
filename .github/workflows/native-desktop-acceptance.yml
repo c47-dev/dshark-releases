@@ -133,3 +133,10 @@ jobs:
           }
           if(!hostPassed)throw Error('Installed native Host diagnostics failed: '+(result.error?.code||result.status))
           JS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && inputs.mode == 'ego'
+        with:
+          name: synthetic-vendor-onboarding-evidence
+          path: ${{ runner.temp }}/dshark-native-evidence/ego-onboarding.png
+          if-no-files-found: ignore
+          retention-days: 1
