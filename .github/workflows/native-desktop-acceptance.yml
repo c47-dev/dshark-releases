@@ -90,7 +90,7 @@ jobs:
               const staged=join(fixture,name);copyFileSync(join(artifacts,name),staged)
               const install=join(process.env.RUNNER_TEMP,'dshark-nsis-e2e-'+process.env.GITHUB_RUN_ID+'-'+process.env.GITHUB_RUN_ATTEMPT,'DSHark')
               const result=spawnSync(process.execPath,[join(source,'scripts/check-native-windows-installer.mjs'),staged,install],{env:process.env,encoding:'utf8',timeout:420000})
-              for(const line of String(result.stdout||'').split(/\r?\n/))if(/^NATIVE_INSTALLER_(?:PASS|FAIL) [ -~]{1,500}$/.test(line))console.log(line)
+              for(const line of String(result.stdout||'').split(/\r?\n/))if(/^NATIVE_INSTALLER_(?:PASS|FAIL|BUTTONS) [ -~]{1,1200}$/.test(line))console.log(line)
               if(result.status!==0||!String(result.stdout).includes('NATIVE_INSTALLER_PASS'))throw Error('English Windows installer wizard acceptance failed')
               process.exit(0)
             }
