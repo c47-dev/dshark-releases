@@ -49,6 +49,12 @@ jobs:
           set -euo pipefail
           npm --prefix source/dshark ci --no-audit --no-fund > "$RUNNER_TEMP/native-qa-plugin.log" 2>&1
           npm --prefix source/app ci --no-audit --no-fund > "$RUNNER_TEMP/native-qa-app.log" 2>&1
+      - name: Prepare isolated Linux GUI test surface
+        if: inputs.mode == 'gui' && runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb xauth openbox dbus-x11
       - name: Install the actual native artifact and run isolated acceptance
         env:
           QA_MODE: ${{ inputs.mode }}
@@ -107,13 +113,17 @@ jobs:
           for(const line of (String(result.stdout||'')+'\n'+String(result.stderr||'')).split(/\r?\n/)) {
             if (/^(?:PASS: [A-Za-z0-9 ,()/.-]+|NATIVE_CHECK_(?:FAILED phase=[a-z-]+ code=[A-Z0-9_-]+|PROVIDER state=[a-z-]+|PROVIDER_DETAIL [ -~]{1,500}|FAILED_DETAIL [ -~]{1,500}))$/.test(line)) console.log(line)
           }
-          if(result.status!==0)throw Error('Installed native Host diagnostics failed: '+(result.error?.code||result.status))
-          if(!String(result.stdout).includes('PASS: packaged native DSH Host readiness'))throw Error('Missing installed Host readiness evidence')
+          const hostPassed = result.status===0 && String(result.stdout).includes('PASS: packaged native DSH Host readiness')
           if(process.env.QA_MODE==='gui'){
             const script=join(source,'scripts/check-native-desktop-e2e.mjs')
             if(!existsSync(script))throw Error('Native GUI acceptance harness not yet available')
-            const gui=spawnSync(process.execPath,[script,executable],{env:process.env,encoding:'utf8',timeout:300000})
-            for(const line of String(gui.stdout||'').split(/\r?\n/))if(/^NATIVE_GUI_(?:PASS|FAIL) [A-Za-z0-9 ,():._/-]+$/.test(line))console.log(line)
+            const guiCommand = platform==='linux' ? 'xvfb-run' : process.execPath
+            const guiArgs = platform==='linux' ? ['-a','-s','-screen 0 1600x900x24','dbus-run-session','--','sh','-c',
+              'openbox >/dev/null 2>&1 & wm=$!; trap "kill $wm 2>/dev/null || true" EXIT; sleep 2; "$@"',
+              'native-qa',process.execPath,script,executable] : [script,executable]
+            const gui=spawnSync(guiCommand,guiArgs,{env:process.env,encoding:'utf8',timeout:300000})
+            for(const line of String(gui.stdout||'').split(/\r?\n/))if(/^NATIVE_GUI_(?:PASS|FAIL) [ -~]{1,500}$/.test(line))console.log(line)
             if(gui.status!==0||!String(gui.stdout).includes('NATIVE_GUI_PASS'))throw Error('Native GUI acceptance failed')
           }
+          if(!hostPassed)throw Error('Installed native Host diagnostics failed: '+(result.error?.code||result.status))
           JS
