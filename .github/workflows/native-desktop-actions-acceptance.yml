@@ -1,0 +1,242 @@
+name: Native desktop product action acceptance
+run-name: Native actions ${{ inputs.mode }} ${{ inputs.runner }} artifact ${{ inputs.revision }} QA ${{ inputs.qa_revision }}
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Exact source revision of immutable built installer
+        required: true
+        type: string
+      qa_revision:
+        description: Exact reviewed test-only source revision
+        required: true
+        type: string
+      build_workflow_revision:
+        description: Exact trusted CI revision used by the candidate build
+        required: true
+        type: string
+      artifact_run_id:
+        description: Successful build artifact run ID
+        required: true
+        type: string
+      runner:
+        description: Native platform
+        required: true
+        type: choice
+        options: [all, windows-2025, macos-15, macos-26-intel, ubuntu-24.04]
+      mode:
+        description: Browser Use, Computer Use, or interactive English installer
+        required: true
+        type: choice
+        options: [browser, computer, installer]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  installed:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ inputs.runner == 'all' && (inputs.mode == 'installer' && fromJSON('["windows-2025"]') || fromJSON('["windows-2025","macos-15","macos-26-intel","ubuntu-24.04"]')) || fromJSON(format('["{0}"]', inputs.runner)) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Require successful exact-source target build (QA only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BUILD_RUN_ID: ${{ inputs.artifact_run_id }}
+          REVISION: ${{ inputs.revision }}
+          BUILD_WORKFLOW_REVISION: ${{ inputs.build_workflow_revision }}
+          TARGET_RUNNER: ${{ matrix.runner }}
+        run: |
+          set -euo pipefail
+          [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]]
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$BUILD_WORKFLOW_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          gh api "repos/$REPO/actions/runs/$BUILD_RUN_ID" > "$RUNNER_TEMP/native-package-run.json"
+          gh api "repos/$REPO/actions/runs/$BUILD_RUN_ID/jobs?per_page=100" > "$RUNNER_TEMP/native-package-jobs.json"
+          node --input-type=module - "$RUNNER_TEMP/native-package-run.json" "$RUNNER_TEMP/native-package-jobs.json" <<'JS'
+          import { readFileSync } from 'node:fs'
+          const run = JSON.parse(readFileSync(process.argv[2], 'utf8'))
+          const {jobs}=JSON.parse(readFileSync(process.argv[3], 'utf8'))
+          const target=jobs.filter(job=>job.name==='native-desktop ('+process.env.TARGET_RUNNER+')')
+          if (run.path !== '.github/workflows/native-desktop-candidate.yml' || run.event !== 'workflow_dispatch'
+            || process.env.GITHUB_REF_NAME !== 'main' || run.head_branch !== 'main' || run.head_sha !== process.env.BUILD_WORKFLOW_REVISION
+            || run.display_title !== 'Native package all ' + process.env.REVISION
+            || target.length!==1 || target[0].status!=='completed' || target[0].conclusion!=='success') {
+            throw new Error('The target package job has not passed for the exact source and workflow revision')
+          }
+          console.log('Target passed packaging; this is action QA only, not release promotion')
+          JS
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - uses: ./.github/actions/source
+        with:
+          app-id: ${{ vars.SOURCE_APP_ID }}
+          private-key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+          revision: ${{ inputs.revision }}
+      - name: Retain exact artifact source
+        run: mv source artifact-source
+      - uses: ./.github/actions/source
+        with:
+          app-id: ${{ vars.SOURCE_APP_ID }}
+          private-key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+          revision: ${{ inputs.qa_revision }}
+      - name: Prove only QA source differs from the immutable artifact
+        env:
+          REVISION: ${{ inputs.revision }}
+          QA_REVISION: ${{ inputs.qa_revision }}
+        run: |
+          set -euo pipefail
+          test "$(git -C artifact-source rev-parse HEAD)" = "$REVISION"
+          test "$(git -C source rev-parse HEAD)" = "$QA_REVISION"
+          node --input-type=module <<'JS'
+          import { execFileSync } from 'node:child_process'
+          const tree = dir => new Map(execFileSync('git',['-C',dir,'ls-tree','-r','-z','HEAD'],{encoding:'utf8',maxBuffer:16*1024*1024}).split('\0').filter(Boolean).map(entry => {
+            const tab=entry.indexOf('\t');return [entry.slice(tab+1),entry.slice(0,tab)]
+          }))
+          const before=tree('artifact-source'), after=tree('source')
+          const allowed=new Set([
+            'app/scripts/check-native-host-start.mjs',
+            'app/scripts/check-native-desktop-e2e.mjs',
+            'app/scripts/check-native-cua-product-actions.mjs',
+            'app/scripts/native-browser-product-e2e.mjs',
+            'app/scripts/native-cua-ego-onboarding.mjs',
+            'app/scripts/check-native-ego-setup.mjs',
+            'app/scripts/native-ego-welcome-evidence.mjs',
+            'app/test/native-cua-ego-onboarding.test.mjs',
+            'app/scripts/fixtures/native-cua-owned-app.cjs',
+            'dshark/dev/mock-llm.mjs',
+            'dshark/dev/mock-native-cua.mjs',
+            'dshark/dev/mock-native-browser.mjs',
+            'dshark/test/mock-native-cua.test.js',
+            'dshark/test/mock-native-browser.test.js',
+            'dshark/test/mock-llm.test.js',
+          ])
+          const differences=[...new Set([...before.keys(),...after.keys()])].filter(path=>before.get(path)!==after.get(path))
+          if(!differences.length||differences.some(path=>!allowed.has(path)))throw Error('Acceptance source changes product or unapproved QA files')
+          console.log('Verified immutable product source; changed test-only files: '+differences.length)
+          JS
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          run-id: ${{ inputs.artifact_run_id }}
+          github-token: ${{ github.token }}
+          name: native-build-only-${{ matrix.runner == 'macos-15' && 'macos-26' || matrix.runner }}
+          path: installers
+      - name: Verify installer provenance before installation
+        env:
+          REVISION: ${{ inputs.revision }}
+        run: |
+          set -euo pipefail
+          test "$(git -C artifact-source rev-parse HEAD)" = "$REVISION"
+          node source/app/scripts/native-artifact-manifest.mjs verify installers "$REVISION"
+      - name: Prepare source QA dependencies
+        run: |
+          set -euo pipefail
+          npm --prefix source/dshark ci --no-audit --no-fund > "$RUNNER_TEMP/native-qa-plugin.log" 2>&1
+          npm --prefix source/app ci --no-audit --no-fund > "$RUNNER_TEMP/native-qa-app.log" 2>&1
+      - name: Run synthetic model fixture regression tests
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          node --test --test-timeout=120000 source/dshark/test/mock-llm.test.js source/dshark/test/mock-native-cua.test.js source/dshark/test/mock-native-browser.test.js source/app/test/native-cua-ego-onboarding.test.mjs > "$RUNNER_TEMP/native-action-model-tests.log" 2>&1 || { echo "::error::Native action model fixture tests failed"; exit 1; }
+          tr -d '\r' < "$RUNNER_TEMP/native-action-model-tests.log" | grep -E '^ℹ (tests|pass|fail|cancelled|skipped) [0-9]+$'
+          grep -Eq '^ℹ tests [1-9][0-9]*$' < <(tr -d '\r' < "$RUNNER_TEMP/native-action-model-tests.log")
+          grep -Fxq 'ℹ fail 0' < <(tr -d '\r' < "$RUNNER_TEMP/native-action-model-tests.log")
+      - name: Prepare isolated Linux GUI test surface
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb xauth openbox dbus-x11 at-spi2-core libglib2.0-bin zenity
+      - name: Install the actual native artifact and run isolated acceptance
+        env:
+          QA_MODE: ${{ inputs.mode }}
+          QA_RUNNER: ${{ matrix.runner }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import { spawnSync } from 'node:child_process'
+          import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, existsSync } from 'node:fs'
+          import { join, resolve } from 'node:path'
+          const fixture = mkdtempSync(join(process.env.RUNNER_TEMP, 'dshark-install-'))
+          const source = resolve('source/app')
+          const artifacts = resolve('installers')
+          const names = readdirSync(artifacts)
+          const platform = process.platform
+          if(process.env.QA_MODE==='installer'&&platform!=='win32')throw Error('Interactive installer QA is Windows-only')
+          if (process.env.QA_RUNNER==='macos-15' && (platform!=='darwin'||process.arch!=='arm64')) throw Error('Expected Apple Silicon native runner')
+          const home = join(fixture, 'home'), data = join(fixture, 'data'), shell = join(fixture, 'shell'), workspace = join(fixture, 'workspace'), tmp = join(fixture, 'tmp')
+          const appdata = join(home, 'AppData', 'Roaming'), local = join(home, 'AppData', 'Local')
+          for (const dir of [home,data,shell,workspace,tmp,appdata,local]) mkdirSync(dir,{recursive:true})
+          const env = { ...process.env, HOME:home, USERPROFILE:home, APPDATA:appdata, LOCALAPPDATA:local, TMPDIR:tmp, TMP:tmp, TEMP:tmp, DSHARK_HOME:data, DSHARK_SHELL_DATA:shell, DSHARK_WORKSPACE:workspace, DSHARK_NATIVE_TEST_ROOT:fixture }
+          delete env.ELECTRON_RUN_AS_NODE
+          let executable, resources
+          const checked = (command, args, options = {}) => {
+            const out = spawnSync(command,args,{encoding:'utf8',timeout:180000,...options})
+            if (out.status !== 0) throw new Error('Native package installation failed: ' + (out.error?.code || out.status))
+            return out
+          }
+          if (platform==='win32') {
+            const name=names.find(n=>n.endsWith('-win-x64.exe'))
+            if(!name)throw Error('Windows installer missing')
+            if(process.env.QA_MODE==='installer'){
+              const staged=join(fixture,name);copyFileSync(join(artifacts,name),staged)
+              const install=join(process.env.RUNNER_TEMP,'dshark-nsis-e2e-'+process.env.GITHUB_RUN_ID+'-'+process.env.GITHUB_RUN_ATTEMPT,'DSHark')
+              const result=spawnSync(process.execPath,[join(source,'scripts/check-native-windows-installer.mjs'),staged,install],{env:process.env,encoding:'utf8',timeout:420000})
+              for(const line of String(result.stdout||'').split(/\r?\n/)) { if(/^NATIVE_INSTALLER_PASS version=[0-9.]+ platform=win32 wizard=next-install-finish install=owned-temp runOnFinish=disabled$/.test(line))console.log(line); else if(/^NATIVE_INSTALLER_FAIL phase=[a-z-]+/.test(line))console.log(line.match(/^NATIVE_INSTALLER_FAIL phase=[a-z-]+/)[0]); }
+              if(result.status!==0||!String(result.stdout).includes('NATIVE_INSTALLER_PASS'))throw Error('English Windows installer wizard acceptance failed')
+              process.exit(0)
+            }
+            const install=join(fixture,'installed')
+            checked(join(artifacts,name),['/S','/D='+install],{env})
+            executable=join(install,'DSHark.exe');resources=join(install,'resources')
+          } else if (platform==='darwin') {
+            const name=names.find(n=>n.endsWith('-mac-'+process.arch+'.zip'))
+            if(!name)throw Error('Mac installer missing')
+            const install=join(fixture,'installed');mkdirSync(install)
+            checked('/usr/bin/ditto',['-x','-k',join(artifacts,name),install],{env})
+            const app=join(install,'DSHark.app','Contents')
+            executable=join(app,'MacOS','DSHark');resources=join(app,'Resources')
+          } else {
+            const name=names.find(n=>n.endsWith('-linux-amd64.deb'))
+            if(!name)throw Error('Linux Debian package missing')
+            // Execute the real DEB postinst on this disposable GitHub runner.
+            // Extracting alone omits Electron's installed AppArmor profile and
+            // chrome-sandbox ownership/mode, which differs from a normal install.
+            checked('sudo',['apt-get','install','-y',join(artifacts,name)],{timeout:240000})
+            const app='/opt/DSHark'
+            executable=join(app,'dshark');resources=join(app,'resources')
+          }
+          if(!existsSync(executable)||!existsSync(resources))throw Error('Installed native app paths are missing')
+          console.log('PASS: actual installer/extraction produced native app and resources')
+          const launch = (script, args, extra, timeout) => {
+            const command=platform==='linux'?'xvfb-run':process.execPath
+            const parameters=platform==='linux'?['-a','-s','-screen 0 1600x900x24','dbus-run-session','--','sh','-c',
+              'openbox >/dev/null 2>&1 & wm=$!; trap "kill $wm 2>/dev/null || true" EXIT; export NO_AT_BRIDGE=0 ACCESSIBILITY_ENABLED=1; gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.a11y.Bus.GetAddress >/dev/null || exit 1; sleep 2; "$@"',
+              'native-qa',process.execPath,script,...args]:[script,...args]
+            return spawnSync(command,parameters,{env:{...process.env,...extra},encoding:'utf8',timeout})
+          }
+          if(process.env.QA_MODE==='computer'){
+            const result=launch(join(source,'scripts/check-native-packaged.mjs'),['--components-only',executable],{DSHARK_NATIVE_QA_CUA_ACTIONS:'1'},600000)
+            for(const line of (String(result.stdout||'')+'\n'+String(result.stderr||'')).split(/\r?\n/))if(/^(?:NATIVE_CHECK_ACTION phase=(?:computer-fixture|computer) state=(?:observed|passed)|NATIVE_CHECK_FAILED phase=[a-z-]+ code=[A-Z0-9_-]+|NATIVE_CHECK_PROVIDER state=[a-z-]+)$/.test(line))console.log(line)
+            if(result.status!==0||!String(result.stdout).includes('NATIVE_CHECK_ACTION phase=computer state=passed'))throw Error('Native Computer Use action acceptance failed')
+          }else{
+            const result=launch(join(source,'scripts/check-native-desktop-e2e.mjs'),[executable],{
+              ...(platform==='linux'?{DSHARK_NATIVE_GUI_REAL_STARTUP:'1'}:{DSHARK_NATIVE_GUI_NORMAL_STARTUP:'1'}),
+              DSHARK_NATIVE_GUI_BROWSER_PRODUCT:'1',
+            },1050000)
+            const expectedStartup=platform==='linux'?'real':'normal-cold-ego'
+            let passed=false
+            for(const line of String(result.stdout||'').split(/\r?\n/)){
+              const evidence=/^NATIVE_GUI_PASS platform=(linux|darwin|win32) version=0\.0\.10 composer=settings-help-about-return elements=([1-9][0-9]*) modelRequests=([1-9][0-9]*) startup=(real|normal-cold-ego) browser=open-snapshot-click-snapshot fixtureReceipt=true$/.exec(line)
+              if(evidence&&evidence[1]===platform&&Number(evidence[3])>=4&&evidence[4]===expectedStartup){console.log(line);passed=true}
+              else if(/^NATIVE_GUI_FAIL phase=[a-z-]+/.test(line))console.log(line.match(/^NATIVE_GUI_FAIL phase=[a-z-]+/)[0])
+            }
+            if(result.status!==0||!passed)throw Error('Native Browser Use normal startup and action acceptance failed')
+          }
+          JS
