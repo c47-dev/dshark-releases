@@ -160,7 +160,9 @@ jobs:
               'native-qa',process.execPath,script,executable] : [script,executable]
             const gui=spawnSync(guiCommand,guiArgs,{env:{...process.env,...(process.env.QA_MODE==='gui-real'?(platform==='linux'?{DSHARK_NATIVE_GUI_REAL_STARTUP:'1'}:{DSHARK_NATIVE_GUI_NORMAL_STARTUP:'1'}):{})},encoding:'utf8',timeout:process.env.QA_MODE==='gui-real'&&platform!=='linux'?900000:300000})
             for(const line of String(gui.stdout||'').split(/\r?\n/)) { if(/^NATIVE_GUI_PASS platform=(linux|darwin|win32) version=[0-9.]+ composer=settings-help-about-return elements=[0-9]+ modelRequests=0 startup=[a-z-]+$/.test(line))console.log(line); else if(/^NATIVE_GUI_FAIL phase=[a-z-]+/.test(line))console.log(line.match(/^NATIVE_GUI_FAIL phase=[a-z-]+/)[0]); }
-            if(gui.status!==0||!String(gui.stdout).includes('NATIVE_GUI_PASS'))throw Error('Native GUI acceptance failed')
+            const expectedStartup = process.env.QA_MODE==='gui-real' ? platform==='linux'?'real':'normal-cold-ego' : 'isolated-fixture'
+            const validated = String(gui.stdout||'').split(/\r?\n/).some(line => line.startsWith('NATIVE_GUI_PASS platform='+platform+' version=0.0.10 composer=settings-help-about-return ') && line.endsWith(' modelRequests=0 startup='+expectedStartup))
+            if(gui.status!==0||!validated)throw Error('Native GUI acceptance failed or startup mode mismatched')
           }
           if(process.env.QA_MODE==='ego'){
             if(platform==='linux')throw Error('Official EGO onboarding lane is Windows/macOS only')
