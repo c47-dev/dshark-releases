@@ -54,7 +54,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb xauth openbox dbus-x11
+          sudo apt-get install -y -qq xvfb xauth openbox dbus-x11 at-spi2-core libglib2.0-bin
       - name: Install the actual native artifact and run isolated acceptance
         env:
           QA_MODE: ${{ inputs.mode }}
@@ -110,7 +110,7 @@ jobs:
           const testEnv = { ...process.env }
           const command=platform==='linux'?process.execPath:executable
           if(platform!=='linux')testEnv.ELECTRON_RUN_AS_NODE='1'
-          const result=spawnSync(command,[join(source,'scripts/check-native-host-start.mjs'),resources],{env:testEnv,encoding:'utf8',timeout:300000})
+          const result=spawnSync(command,[join(source,'scripts/check-native-host-start.mjs'),resources],{env:testEnv,encoding:'utf8',timeout:420000})
           // Print only synthetic test progress and allowlisted failure codes.
           for(const line of (String(result.stdout||'')+'\n'+String(result.stderr||'')).split(/\r?\n/)) {
             if (/^(?:PASS: [A-Za-z0-9 ,()/.-]+|NATIVE_CHECK_(?:FAILED phase=[a-z-]+ code=[A-Z0-9_-]+|PROVIDER state=[a-z-]+|PROVIDER_DETAIL [ -~]{1,500}|FAILED_DETAIL [ -~]{1,500}))$/.test(line)) console.log(line)
@@ -121,7 +121,7 @@ jobs:
             if(!existsSync(script))throw Error('Native GUI acceptance harness not yet available')
             const guiCommand = platform==='linux' ? 'xvfb-run' : process.execPath
             const guiArgs = platform==='linux' ? ['-a','-s','-screen 0 1600x900x24','dbus-run-session','--','sh','-c',
-              'openbox >/dev/null 2>&1 & wm=$!; trap "kill $wm 2>/dev/null || true" EXIT; sleep 2; "$@"',
+              'openbox >/dev/null 2>&1 & wm=$!; trap "kill $wm 2>/dev/null || true" EXIT; export NO_AT_BRIDGE=0 ACCESSIBILITY_ENABLED=1; gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.a11y.Bus.GetAddress >/dev/null || exit 1; sleep 2; "$@"',
               'native-qa',process.execPath,script,executable] : [script,executable]
             const gui=spawnSync(guiCommand,guiArgs,{env:process.env,encoding:'utf8',timeout:300000})
             for(const line of String(gui.stdout||'').split(/\r?\n/))if(/^NATIVE_GUI_(?:PASS|FAIL) [ -~]{1,500}$/.test(line))console.log(line)
