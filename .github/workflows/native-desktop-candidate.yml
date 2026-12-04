@@ -61,6 +61,8 @@ jobs:
           }
           checked plugin-dependencies npm --prefix dshark ci --no-audit --no-fund
           checked desktop-dependencies npm --prefix app ci --no-audit --no-fund
+          checked generated-client node dshark/scripts/build-client.mjs --check
+          checked native-app-unit-tests npm --prefix app test
           checked packaging npm --prefix app run dist -- -c.publish.provider=generic -c.publish.url=https://github.com/c47-dev/dshark-releases/releases/latest/download
       - name: Collect build-only native artifacts for verification
         working-directory: source/app/dist-pack
