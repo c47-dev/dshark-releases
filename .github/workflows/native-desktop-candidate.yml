@@ -99,18 +99,20 @@ jobs:
               fi
             else
               if [[ "$stage" == *-unit-tests ]]; then
-                # Test titles and aggregate counts are synthetic QA evidence;
-                # do not upload the raw private-source stack traces or logs.
-                tr -d '\r' < "$RUNNER_TEMP/$stage.log" | grep -E '^(APP_TEST_SCOPE [a-z0-9 /.*-]+|ℹ (tests|pass|fail|cancelled|skipped) [0-9]+|✖ [^[:cntrl:]]{1,180})$' | head -40 || true
+                # Keep public diagnostics to counts, opaque test IDs and fixed codes.
+                tr -d '\r' < "$RUNNER_TEMP/$stage.log" | grep -E '^(APP_TEST_SCOPE [a-z0-9 /.*-]+|ℹ (tests|pass|fail|cancelled|skipped) [0-9]+)$' | head -40 || true
                 # Report only a fixed vocabulary of error classes and system
                 # codes, never assertion values, stack frames, or private paths.
                 node --input-type=module - "$RUNNER_TEMP/$stage.log" <<'JS'
           import { readFileSync } from 'node:fs'
+          import { createHash } from 'node:crypto'
           const log = readFileSync(process.argv[2], 'utf8')
           const failures = log.split('✖ failing tests:').at(-1).split(/\r?\n(?=✖ )/u).slice(1)
           for (const [index, failure] of failures.slice(0, 40).entries()) {
             const kinds = [...new Set(failure.match(/\b(?:AssertionError|TypeError|SyntaxError|ReferenceError|ERR_ASSERTION|ERR_MODULE_NOT_FOUND|ERR_TEST_FAILURE|EBUSY|EPERM|EACCES|ENOENT|EINVAL|ENOTEMPTY|ETIMEDOUT|EPIPE|ECONNREFUSED|LOCAL_AGENT_ANALYSIS|LOCAL_AGENT_ISOLATION)\b/gu) ?? [])]
-            if (kinds.length) console.log('Failure diagnostic #' + (index + 1) + ': ' + kinds.join(', '))
+            const title = failure.split(/\r?\n/u)[0].replace(/^✖ /u, '').replace(/ \([0-9.]+ms\)$/u, '').replaceAll('\\', '/')
+            const id = createHash('sha256').update(title).digest('hex').slice(0, 16)
+            console.log('Failure diagnostic #' + (index + 1) + ' id=' + id + ' class=' + (kinds.join(', ') || 'unclassified'))
           }
           JS
               fi
@@ -163,7 +165,7 @@ jobs:
           import { resolve } from 'node:path'
           const result = spawnSync(process.execPath, [resolve('scripts/check-native-packaged.mjs'), '--components-only'], { env: process.env, encoding: 'utf8', timeout: 450000 })
           for (const line of (String(result.stdout||'')+'\n'+String(result.stderr||'')).split(/\r?\n/)) {
-            if (/^(?:PASS: [A-Za-z0-9 ,()/.-]+|NATIVE_CHECK_(?:FAILED phase=[a-z-]+ code=[A-Z0-9_-]+|PROVIDER state=[a-z-]+|PROVIDER_DETAIL [ -~]{1,500}|FAILED_DETAIL [ -~]{1,500}))$/.test(line)) console.log(line)
+            if (/^(?:PASS: [A-Za-z0-9 ,()/.-]+|NATIVE_CHECK_(?:FAILED phase=[a-z-]+ code=[A-Z0-9_-]+|PROVIDER state=[a-z-]+))$/.test(line)) console.log(line)
           }
           if (result.status !== 0) throw new Error('Packaged native Host check failed: '+(result.error?.code||result.status))
           if (!result.stdout.includes('PASS: packaged native DSH Host readiness')) throw new Error('Missing native Host readiness evidence')
