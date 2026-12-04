@@ -69,6 +69,17 @@ jobs:
                 # Test titles and aggregate counts are synthetic QA evidence;
                 # do not upload the raw private-source stack traces or logs.
                 tr -d '\r' < "$RUNNER_TEMP/$stage.log" | grep -E '^(APP_TEST_SCOPE [a-z0-9 /.*-]+|ℹ (tests|pass|fail|cancelled|skipped) [0-9]+|✖ [^[:cntrl:]]{1,180})$' | head -40 || true
+                # Report only a fixed vocabulary of error classes and system
+                # codes, never assertion values, stack frames, or private paths.
+                node --input-type=module - "$RUNNER_TEMP/$stage.log" <<'JS'
+          import { readFileSync } from 'node:fs'
+          const log = readFileSync(process.argv[2], 'utf8')
+          const failures = log.split('✖ failing tests:').at(-1).split(/\r?\n(?=✖ )/u).slice(1)
+          for (const [index, failure] of failures.slice(0, 40).entries()) {
+            const kinds = [...new Set(failure.match(/\b(?:AssertionError|TypeError|SyntaxError|ReferenceError|ERR_ASSERTION|ERR_MODULE_NOT_FOUND|ERR_TEST_FAILURE|EBUSY|EPERM|EACCES|ENOENT|EINVAL|ENOTEMPTY|ETIMEDOUT|EPIPE|ECONNREFUSED|LOCAL_AGENT_ANALYSIS|LOCAL_AGENT_ISOLATION)\b/gu) ?? [])]
+            if (kinds.length) console.log('Failure diagnostic #' + (index + 1) + ': ' + kinds.join(', '))
+          }
+          JS
               fi
               # Never print arbitrary private source or build configuration.
               echo "::error::$stage failed"
