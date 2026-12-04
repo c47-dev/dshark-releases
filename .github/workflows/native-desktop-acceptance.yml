@@ -32,6 +32,27 @@ jobs:
       run:
         shell: bash
     steps:
+      - name: Require successful exact-source candidate build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BUILD_RUN_ID: ${{ inputs.artifact_run_id }}
+          REVISION: ${{ inputs.revision }}
+        run: |
+          set -euo pipefail
+          [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]]
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
+          gh api "repos/$REPO/actions/runs/$BUILD_RUN_ID" > "$RUNNER_TEMP/native-package-run.json"
+          node --input-type=module - "$RUNNER_TEMP/native-package-run.json" <<'JS'
+          import { readFileSync } from 'node:fs'
+          const run = JSON.parse(readFileSync(process.argv[2], 'utf8'))
+          if (run.path !== '.github/workflows/native-desktop-candidate.yml' || run.event !== 'workflow_dispatch'
+            || process.env.GITHUB_REF_NAME !== 'main' || run.head_branch !== 'main' || run.head_sha !== process.env.GITHUB_SHA
+            || run.display_title !== 'Native package all ' + process.env.REVISION
+            || run.status !== 'completed' || run.conclusion !== 'success') {
+            throw new Error('All-platform packaging has not passed for this exact source and workflow revision')
+          }
+          JS
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with: {persist-credentials: false}
       - uses: ./.github/actions/source
@@ -78,7 +99,6 @@ jobs:
           const artifacts = resolve('installers')
           const names = readdirSync(artifacts)
           const platform = process.platform
-          if(process.env.QA_MODE==='gui-real' && platform!=='linux')throw Error('Real first-run non-fixture GUI lane currently requires Linux; Windows/macOS cold onboarding is a separate outstanding acceptance gate')
           if(process.env.QA_MODE==='installer' && platform!=='win32')throw Error('Installer wizard QA is Windows-only')
           if (process.env.QA_RUNNER==='macos-15' && (platform!=='darwin'||process.arch!=='arm64')) throw Error('Expected Apple Silicon native runner')
           const home = join(fixture, 'home'), data = join(fixture, 'data'), shell = join(fixture, 'shell'), workspace = join(fixture, 'workspace'), tmp = join(fixture, 'tmp')
@@ -99,7 +119,7 @@ jobs:
               const staged=join(fixture,name);copyFileSync(join(artifacts,name),staged)
               const install=join(process.env.RUNNER_TEMP,'dshark-nsis-e2e-'+process.env.GITHUB_RUN_ID+'-'+process.env.GITHUB_RUN_ATTEMPT,'DSHark')
               const result=spawnSync(process.execPath,[join(source,'scripts/check-native-windows-installer.mjs'),staged,install],{env:process.env,encoding:'utf8',timeout:420000})
-              for(const line of String(result.stdout||'').split(/\r?\n/))if(/^NATIVE_INSTALLER_(?:PASS|FAIL|BUTTONS) [ -~]{1,1200}$/.test(line))console.log(line)
+              for(const line of String(result.stdout||'').split(/\r?\n/)) { if(/^NATIVE_INSTALLER_PASS version=[0-9.]+ platform=win32 wizard=next-install-finish install=owned-temp runOnFinish=disabled$/.test(line))console.log(line); else if(/^NATIVE_INSTALLER_FAIL phase=[a-z-]+/.test(line))console.log(line.match(/^NATIVE_INSTALLER_FAIL phase=[a-z-]+/)[0]); }
               if(result.status!==0||!String(result.stdout).includes('NATIVE_INSTALLER_PASS'))throw Error('English Windows installer wizard acceptance failed')
               process.exit(0)
             }
@@ -128,7 +148,7 @@ jobs:
           const result=spawnSync(process.execPath,[join(source,'scripts/check-native-packaged.mjs'),'--components-only',executable],{env:{...process.env,...(process.env.QA_MODE==='ego'?{DSHARK_NATIVE_QA_VENDOR_SETUP:'1'}:{})},encoding:'utf8',timeout:450000})
           // Print only synthetic test progress and allowlisted failure codes.
           for(const line of (String(result.stdout||'')+'\n'+String(result.stderr||'')).split(/\r?\n/)) {
-            if (/^(?:PASS: [A-Za-z0-9 ,()/.-]+|NATIVE_CHECK_(?:FAILED phase=[a-z-]+ code=[A-Z0-9_-]+|PROVIDER state=[a-z-]+|PROVIDER_DETAIL [ -~]{1,500}|FAILED_DETAIL [ -~]{1,500}))$/.test(line)) console.log(line)
+            if (/^(?:PASS: [A-Za-z0-9 ,()/.-]+|NATIVE_CHECK_(?:FAILED phase=[a-z-]+ code=[A-Z0-9_-]+|PROVIDER state=[a-z-]+))$/.test(line)) console.log(line)
           }
           const hostPassed = result.status===0 && String(result.stdout).includes('PASS: packaged native DSH Host readiness')
           if(process.env.QA_MODE==='gui'||process.env.QA_MODE==='gui-real'){
@@ -138,15 +158,15 @@ jobs:
             const guiArgs = platform==='linux' ? ['-a','-s','-screen 0 1600x900x24','dbus-run-session','--','sh','-c',
               'openbox >/dev/null 2>&1 & wm=$!; trap "kill $wm 2>/dev/null || true" EXIT; export NO_AT_BRIDGE=0 ACCESSIBILITY_ENABLED=1; gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.a11y.Bus.GetAddress >/dev/null || exit 1; sleep 2; "$@"',
               'native-qa',process.execPath,script,executable] : [script,executable]
-            const gui=spawnSync(guiCommand,guiArgs,{env:{...process.env,...(process.env.QA_MODE==='gui-real'?{DSHARK_NATIVE_GUI_REAL_STARTUP:'1'}:{})},encoding:'utf8',timeout:300000})
-            for(const line of String(gui.stdout||'').split(/\r?\n/))if(/^NATIVE_GUI_(?:PASS|FAIL|DIAGNOSTIC) [ -~]{1,500}$/.test(line))console.log(line)
+            const gui=spawnSync(guiCommand,guiArgs,{env:{...process.env,...(process.env.QA_MODE==='gui-real'?(platform==='linux'?{DSHARK_NATIVE_GUI_REAL_STARTUP:'1'}:{DSHARK_NATIVE_GUI_NORMAL_STARTUP:'1'}):{})},encoding:'utf8',timeout:process.env.QA_MODE==='gui-real'&&platform!=='linux'?900000:300000})
+            for(const line of String(gui.stdout||'').split(/\r?\n/)) { if(/^NATIVE_GUI_PASS platform=(linux|darwin|win32) version=[0-9.]+ composer=settings-help-about-return elements=[0-9]+ modelRequests=0 startup=[a-z-]+$/.test(line))console.log(line); else if(/^NATIVE_GUI_FAIL phase=[a-z-]+/.test(line))console.log(line.match(/^NATIVE_GUI_FAIL phase=[a-z-]+/)[0]); }
             if(gui.status!==0||!String(gui.stdout).includes('NATIVE_GUI_PASS'))throw Error('Native GUI acceptance failed')
           }
           if(process.env.QA_MODE==='ego'){
             if(platform==='linux')throw Error('Official EGO onboarding lane is Windows/macOS only')
             const script=join(source,'scripts/check-native-ego-setup.mjs')
             const ego=spawnSync(process.execPath,[script],{env:process.env,encoding:'utf8',timeout:720000})
-            for(const line of String(ego.stdout||'').split(/\r?\n/))if(/^NATIVE_EGO_(?:PASS|FAIL|OBSERVED_BUTTONS) [ -~]{1,700}$/.test(line))console.log(line)
+            for(const line of String(ego.stdout||'').split(/\r?\n/)) { if(/^NATIVE_EGO_PASS platform=(darwin|win32) install=verified onboarding=ready browser=fill-click-observed$/.test(line))console.log(line); else if(/^NATIVE_EGO_FAIL phase=[a-z-]+ code=[A-Z0-9_-]+/.test(line))console.log(line.match(/^NATIVE_EGO_FAIL phase=[a-z-]+ code=[A-Z0-9_-]+/)[0]); }
             if(ego.status!==0||!String(ego.stdout).includes('NATIVE_EGO_PASS'))throw Error('Official EGO install/onboarding acceptance failed')
           }
           if(!hostPassed)throw Error('Installed native Host diagnostics failed: '+(result.error?.code||result.status))
