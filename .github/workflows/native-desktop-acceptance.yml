@@ -14,7 +14,7 @@ on:
         description: Native platform
         required: true
         type: choice
-        options: [windows-2025, macos-26, macos-26-intel, ubuntu-24.04]
+        options: [windows-2025, macos-26, macos-15, macos-26-intel, ubuntu-24.04]
       mode:
         description: Installed-package diagnostics or real native GUI E2E
         required: true
@@ -42,7 +42,7 @@ jobs:
         with:
           run-id: ${{ inputs.artifact_run_id }}
           github-token: ${{ github.token }}
-          name: native-build-only-${{ inputs.runner }}
+          name: native-build-only-${{ inputs.runner == 'macos-15' && 'macos-26' || inputs.runner }}
           path: installers
       - name: Prepare source QA dependencies
         run: |
@@ -52,6 +52,7 @@ jobs:
       - name: Install the actual native artifact and run isolated acceptance
         env:
           QA_MODE: ${{ inputs.mode }}
+          QA_RUNNER: ${{ inputs.runner }}
         run: |
           set -euo pipefail
           node --input-type=module <<'JS'
@@ -63,6 +64,7 @@ jobs:
           const artifacts = resolve('installers')
           const names = readdirSync(artifacts)
           const platform = process.platform
+          if (process.env.QA_RUNNER==='macos-15' && (platform!=='darwin'||process.arch!=='arm64')) throw Error('Expected Apple Silicon native runner')
           const home = join(fixture, 'home'), data = join(fixture, 'data'), shell = join(fixture, 'shell'), workspace = join(fixture, 'workspace'), tmp = join(fixture, 'tmp')
           const appdata = join(home, 'AppData', 'Roaming'), local = join(home, 'AppData', 'Local')
           for (const dir of [home,data,shell,workspace,tmp,appdata,local]) mkdirSync(dir,{recursive:true})
