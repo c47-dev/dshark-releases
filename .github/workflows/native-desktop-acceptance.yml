@@ -1,9 +1,10 @@
 name: Native desktop installed-package acceptance
+run-name: Native ${{ inputs.mode }} ${{ inputs.runner }} ${{ inputs.revision }} artifact run ${{ inputs.artifact_run_id }}
 on:
   workflow_dispatch:
     inputs:
       revision:
-        description: Exact source revision for the QA harness
+        description: Exact source revision of both installer and QA harness
         required: true
         type: string
       artifact_run_id:
@@ -19,7 +20,7 @@ on:
         description: Installed-package diagnostics or real native GUI E2E
         required: true
         type: choice
-        options: [diagnostic, gui, ego, installer]
+        options: [diagnostic, gui, gui-real, ego, installer]
 permissions:
   contents: read
   actions: read
@@ -44,13 +45,20 @@ jobs:
           github-token: ${{ github.token }}
           name: native-build-only-${{ inputs.runner == 'macos-15' && 'macos-26' || inputs.runner }}
           path: installers
+      - name: Verify installer provenance before installation
+        env:
+          REVISION: ${{ inputs.revision }}
+        run: |
+          set -euo pipefail
+          test "$(git -C source rev-parse HEAD)" = "$REVISION"
+          node source/app/scripts/native-artifact-manifest.mjs verify installers "$REVISION"
       - name: Prepare source QA dependencies
         run: |
           set -euo pipefail
           npm --prefix source/dshark ci --no-audit --no-fund > "$RUNNER_TEMP/native-qa-plugin.log" 2>&1
           npm --prefix source/app ci --no-audit --no-fund > "$RUNNER_TEMP/native-qa-app.log" 2>&1
       - name: Prepare isolated Linux GUI test surface
-        if: inputs.mode == 'gui' && runner.os == 'Linux'
+        if: (inputs.mode == 'gui' || inputs.mode == 'gui-real') && runner.os == 'Linux'
         run: |
           set -euo pipefail
           sudo apt-get update -qq
@@ -70,6 +78,7 @@ jobs:
           const artifacts = resolve('installers')
           const names = readdirSync(artifacts)
           const platform = process.platform
+          if(process.env.QA_MODE==='gui-real' && platform!=='linux')throw Error('Real first-run non-fixture GUI lane currently requires Linux; Windows/macOS cold onboarding is a separate outstanding acceptance gate')
           if(process.env.QA_MODE==='installer' && platform!=='win32')throw Error('Installer wizard QA is Windows-only')
           if (process.env.QA_RUNNER==='macos-15' && (platform!=='darwin'||process.arch!=='arm64')) throw Error('Expected Apple Silicon native runner')
           const home = join(fixture, 'home'), data = join(fixture, 'data'), shell = join(fixture, 'shell'), workspace = join(fixture, 'workspace'), tmp = join(fixture, 'tmp')
@@ -122,14 +131,14 @@ jobs:
             if (/^(?:PASS: [A-Za-z0-9 ,()/.-]+|NATIVE_CHECK_(?:FAILED phase=[a-z-]+ code=[A-Z0-9_-]+|PROVIDER state=[a-z-]+|PROVIDER_DETAIL [ -~]{1,500}|FAILED_DETAIL [ -~]{1,500}))$/.test(line)) console.log(line)
           }
           const hostPassed = result.status===0 && String(result.stdout).includes('PASS: packaged native DSH Host readiness')
-          if(process.env.QA_MODE==='gui'){
+          if(process.env.QA_MODE==='gui'||process.env.QA_MODE==='gui-real'){
             const script=join(source,'scripts/check-native-desktop-e2e.mjs')
             if(!existsSync(script))throw Error('Native GUI acceptance harness not yet available')
             const guiCommand = platform==='linux' ? 'xvfb-run' : process.execPath
             const guiArgs = platform==='linux' ? ['-a','-s','-screen 0 1600x900x24','dbus-run-session','--','sh','-c',
               'openbox >/dev/null 2>&1 & wm=$!; trap "kill $wm 2>/dev/null || true" EXIT; export NO_AT_BRIDGE=0 ACCESSIBILITY_ENABLED=1; gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.a11y.Bus.GetAddress >/dev/null || exit 1; sleep 2; "$@"',
               'native-qa',process.execPath,script,executable] : [script,executable]
-            const gui=spawnSync(guiCommand,guiArgs,{env:process.env,encoding:'utf8',timeout:300000})
+            const gui=spawnSync(guiCommand,guiArgs,{env:{...process.env,...(process.env.QA_MODE==='gui-real'?{DSHARK_NATIVE_GUI_REAL_STARTUP:'1'}:{})},encoding:'utf8',timeout:300000})
             for(const line of String(gui.stdout||'').split(/\r?\n/))if(/^NATIVE_GUI_(?:PASS|FAIL|DIAGNOSTIC) [ -~]{1,500}$/.test(line))console.log(line)
             if(gui.status!==0||!String(gui.stdout).includes('NATIVE_GUI_PASS'))throw Error('Native GUI acceptance failed')
           }
