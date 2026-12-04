@@ -1,0 +1,108 @@
+name: Build native desktop candidate
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Exact DSHark source commit
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  native-desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, macos-26, macos-26-intel, ubuntu-24.04]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - uses: ./.github/actions/source
+        with:
+          app-id: ${{ vars.SOURCE_APP_ID }}
+          private-key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+          revision: ${{ inputs.revision }}
+      - name: Verify exact version and revision
+        working-directory: source
+        env:
+          REVISION: ${{ inputs.revision }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          test "$(node -p "require('./app/package.json').version")" = 0.0.10
+      - name: Native dependencies and package
+        working-directory: source
+        env:
+          DSHARK_NATIVE_CANDIDATE_BUILD: '1'
+        run: |
+          set -euo pipefail
+          checked() {
+            local stage="$1"; shift
+            echo "Starting $stage"
+            if "$@" >"$RUNNER_TEMP/$stage.log" 2>&1; then
+              echo "Completed $stage"
+            else
+              # Never print arbitrary private source or build configuration.
+              echo "::error::$stage failed"
+              return 1
+            fi
+          }
+          checked plugin-dependencies npm --prefix dshark ci --no-audit --no-fund
+          checked desktop-dependencies npm --prefix app ci --no-audit --no-fund
+          checked packaging npm --prefix app run dist -- -c.publish.provider=generic -c.publish.url=https://github.com/c47-dev/dshark-releases/releases/latest/download
+      - name: Exercise packaged native Host and inspect bundled runtime
+        working-directory: source/app
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import { spawnSync } from 'node:child_process'
+          import { existsSync } from 'node:fs'
+          import { resolve, join } from 'node:path'
+          const out = resolve('dist-pack')
+          let resources, command, env = { ...process.env }
+          if (process.platform === 'linux') {
+            resources = join(out, 'linux-unpacked', 'resources')
+            command = process.execPath
+          } else if (process.platform === 'win32') {
+            resources = join(out, 'win-unpacked', 'resources')
+            command = join(out, 'win-unpacked', 'DSHark.exe')
+            env.ELECTRON_RUN_AS_NODE = '1'
+          } else {
+            const dir = process.arch === 'arm64' ? 'mac-arm64' : 'mac'
+            const root = join(out, dir, 'DSHark.app', 'Contents')
+            resources = join(root, 'Resources')
+            command = join(root, 'MacOS', 'DSHark')
+            env.ELECTRON_RUN_AS_NODE = '1'
+          }
+          if (!existsSync(resources) || !existsSync(command)) throw new Error('Packaged native runtime not found')
+          const result = spawnSync(command, [resolve('scripts/check-native-host-start.mjs'), resources], { env, encoding: 'utf8', timeout: 240000 })
+          if (result.status !== 0) throw new Error('Packaged native Host check failed')
+          if (!result.stdout.includes('PASS: packaged native DSH Host readiness')) throw new Error('Missing native Host readiness evidence')
+          console.log('PASS: packaged native Host (not full GUI E2E)')
+          JS
+      - name: Collect verified native build artifacts
+        working-directory: source/app/dist-pack
+        env:
+          RUNNER_LABEL: ${{ matrix.runner }}
+        run: |
+          set -euo pipefail
+          mkdir -p ../../../native-installers
+          case "$RUNNER_LABEL" in
+            windows-*) files=("DSHark-0.0.10-win-x64.exe");;
+            *-intel) files=("DSHark-0.0.10-mac-x64.zip");;
+            macos-*) files=("DSHark-0.0.10-mac-arm64.zip");;
+            ubuntu-*) files=("DSHark-0.0.10-linux-x86_64.AppImage" "DSHark-0.0.10-linux-amd64.deb");;
+          esac
+          for f in "${files[@]}"; do test -s "$f"; cp "$f" ../../../native-installers/; done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-build-only-${{ matrix.runner }}
+          path: native-installers/*
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
