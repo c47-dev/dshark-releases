@@ -109,7 +109,7 @@ jobs:
           if (!existsSync(resources) || !existsSync(command)) throw new Error('Packaged native runtime not found')
           const result = spawnSync(command, [resolve('scripts/check-native-host-start.mjs'), resources], { env, encoding: 'utf8', timeout: 240000 })
           for (const line of (String(result.stdout||'')+'\n'+String(result.stderr||'')).split(/\r?\n/)) {
-            if (/^(?:PASS: [A-Za-z0-9 ,()/.-]+|NATIVE_CHECK_(?:FAILED phase=[a-z-]+ code=[A-Z0-9_-]+|PROVIDER state=[a-z-]+|PROVIDER_DETAIL [ -~]{1,500}))$/.test(line)) console.log(line)
+            if (/^(?:PASS: [A-Za-z0-9 ,()/.-]+|NATIVE_CHECK_(?:FAILED phase=[a-z-]+ code=[A-Z0-9_-]+|PROVIDER state=[a-z-]+|PROVIDER_DETAIL [ -~]{1,500}|FAILED_DETAIL [ -~]{1,500}))$/.test(line)) console.log(line)
           }
           if (result.status !== 0) throw new Error('Packaged native Host check failed: '+(result.error?.code||result.status))
           if (!result.stdout.includes('PASS: packaged native DSH Host readiness')) throw new Error('Missing native Host readiness evidence')
