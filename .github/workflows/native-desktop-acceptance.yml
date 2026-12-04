@@ -19,7 +19,7 @@ on:
         description: Installed-package diagnostics or real native GUI E2E
         required: true
         type: choice
-        options: [diagnostic, gui]
+        options: [diagnostic, gui, ego]
 permissions:
   contents: read
   actions: read
@@ -124,6 +124,13 @@ jobs:
             const gui=spawnSync(guiCommand,guiArgs,{env:process.env,encoding:'utf8',timeout:300000})
             for(const line of String(gui.stdout||'').split(/\r?\n/))if(/^NATIVE_GUI_(?:PASS|FAIL) [ -~]{1,500}$/.test(line))console.log(line)
             if(gui.status!==0||!String(gui.stdout).includes('NATIVE_GUI_PASS'))throw Error('Native GUI acceptance failed')
+          }
+          if(process.env.QA_MODE==='ego'){
+            if(platform==='linux')throw Error('Official EGO onboarding lane is Windows/macOS only')
+            const script=join(source,'scripts/check-native-ego-setup.mjs')
+            const ego=spawnSync(process.execPath,[script],{env:process.env,encoding:'utf8',timeout:600000})
+            for(const line of String(ego.stdout||'').split(/\r?\n/))if(/^NATIVE_EGO_(?:PASS|FAIL|OBSERVED_BUTTONS) [ -~]{1,700}$/.test(line))console.log(line)
+            if(ego.status!==0||!String(ego.stdout).includes('NATIVE_EGO_PASS'))throw Error('Official EGO install/onboarding acceptance failed')
           }
           if(!hostPassed)throw Error('Installed native Host diagnostics failed: '+(result.error?.code||result.status))
           JS
