@@ -1,4 +1,5 @@
 name: Build native desktop candidate
+run-name: Native ${{ inputs.operation }} ${{ inputs.runner }} ${{ inputs.revision }}
 on:
   workflow_dispatch:
     inputs:
@@ -6,6 +7,12 @@ on:
         description: Exact DSHark source commit
         required: true
         type: string
+      operation:
+        description: Validate native units without building, or build a tested candidate
+        required: true
+        default: validate
+        type: choice
+        options: [validate, package]
       runner:
         description: Build all platforms or a selected native runner
         required: true
@@ -19,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ inputs.runner == 'all' && fromJSON('["windows-2025","macos-26","macos-26-intel","ubuntu-24.04"]') || fromJSON(format('["{0}"]', inputs.runner)) }}
+        runner: ${{ inputs.runner == 'all' && fromJSON('["windows-2025","macos-15","macos-26-intel","ubuntu-24.04"]') || fromJSON(format('["{0}"]', inputs.runner)) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     defaults:
@@ -42,10 +49,11 @@ jobs:
           test "$(git rev-parse HEAD)" = "$REVISION"
           test "$(node -p "require('./app/package.json').version")" = 0.0.10
           if [ "${{ matrix.runner }}" = macos-15 ]; then test "$(node -p process.arch)" = arm64; fi
-      - name: Native dependencies and package
+      - name: Native dependencies and validation
         working-directory: source
         env:
           DSHARK_NATIVE_CANDIDATE_BUILD: '1'
+          CANDIDATE_OPERATION: ${{ inputs.operation }}
         run: |
           set -euo pipefail
           checked() {
@@ -53,11 +61,14 @@ jobs:
             echo "Starting $stage"
             if "$@" >"$RUNNER_TEMP/$stage.log" 2>&1; then
               echo "Completed $stage"
+              if [[ "$stage" == *-unit-tests ]]; then
+                tr -d '\r' < "$RUNNER_TEMP/$stage.log" | grep -E '^(APP_TEST_SCOPE [a-z0-9 /.*-]+|ℹ (tests|pass|fail|cancelled|skipped) [0-9]+)$' || true
+              fi
             else
-              if [ "$stage" = native-app-unit-tests ]; then
+              if [[ "$stage" == *-unit-tests ]]; then
                 # Test titles and aggregate counts are synthetic QA evidence;
                 # do not upload the raw private-source stack traces or logs.
-                grep -E '^(ℹ (tests|pass|fail|cancelled|skipped) [0-9]+|✖ [^[:cntrl:]]{1,180})$' "$RUNNER_TEMP/$stage.log" | head -40 || true
+                tr -d '\r' < "$RUNNER_TEMP/$stage.log" | grep -E '^(APP_TEST_SCOPE [a-z0-9 /.*-]+|ℹ (tests|pass|fail|cancelled|skipped) [0-9]+|✖ [^[:cntrl:]]{1,180})$' | head -40 || true
               fi
               # Never print arbitrary private source or build configuration.
               echo "::error::$stage failed"
@@ -67,12 +78,18 @@ jobs:
           checked plugin-dependencies npm --prefix dshark ci --no-audit --no-fund
           checked desktop-dependencies npm --prefix app ci --no-audit --no-fund
           checked generated-client node dshark/scripts/build-client.mjs --check
+          checked plugin-test-harness npm --prefix dshark run harness
+          checked native-plugin-unit-tests npm --prefix dshark test
           checked native-app-unit-tests npm --prefix app test
+          if [ "${{ runner.os }}" = Linux ]; then checked plugin-lint npm --prefix dshark run lint; fi
+          if [ "$CANDIDATE_OPERATION" != package ]; then exit 0; fi
           checked packaging npm --prefix app run dist -- -c.publish.provider=generic -c.publish.url=https://github.com/c47-dev/dshark-releases/releases/latest/download
       - name: Collect build-only native artifacts for verification
+        if: inputs.operation == 'package'
         working-directory: source/app/dist-pack
         env:
           RUNNER_LABEL: ${{ matrix.runner }}
+          REVISION: ${{ inputs.revision }}
         run: |
           set -euo pipefail
           mkdir -p ../../../native-installers
@@ -83,7 +100,9 @@ jobs:
             ubuntu-*) files=("DSHark-0.0.10-linux-x86_64.AppImage" "DSHark-0.0.10-linux-amd64.deb");;
           esac
           for f in "${files[@]}"; do test -s "$f"; cp "$f" ../../../native-installers/; done
+          node ../scripts/native-artifact-manifest.mjs write ../../../native-installers "$REVISION"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: inputs.operation == 'package'
         with:
           name: native-build-only-${{ matrix.runner == 'macos-15' && 'macos-26' || matrix.runner }}
           path: native-installers/*
@@ -91,6 +110,7 @@ jobs:
           retention-days: 3
           compression-level: 0
       - name: Exercise packaged native Host and inspect bundled runtime
+        if: inputs.operation == 'package'
         working-directory: source/app
         run: |
           set -euo pipefail
