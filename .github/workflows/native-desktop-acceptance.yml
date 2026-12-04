@@ -98,9 +98,11 @@ jobs:
           } else {
             const name=names.find(n=>n.endsWith('-linux-amd64.deb'))
             if(!name)throw Error('Linux Debian package missing')
-            const install=join(fixture,'installed');mkdirSync(install)
-            checked('dpkg-deb',['-x',join(artifacts,name),install],{env})
-            const app=join(install,'opt','DSHark')
+            // Execute the real DEB postinst on this disposable GitHub runner.
+            // Extracting alone omits Electron's installed AppArmor profile and
+            // chrome-sandbox ownership/mode, which differs from a normal install.
+            checked('sudo',['apt-get','install','-y',join(artifacts,name)],{timeout:240000})
+            const app='/opt/DSHark'
             executable=join(app,'dshark');resources=join(app,'resources')
           }
           if(!existsSync(executable)||!existsSync(resources))throw Error('Installed native app paths are missing')
