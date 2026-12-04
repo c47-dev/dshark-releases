@@ -58,6 +58,7 @@ jobs:
           const expected = ['windows-2025', 'macos-15', 'macos-26-intel', 'ubuntu-24.04'].map(runner => 'native-desktop (' + runner + ')').sort()
           const actual = jobs.map(job => job.name).sort()
           if (run.path !== '.github/workflows/native-desktop-candidate.yml' || run.event !== 'workflow_dispatch'
+            || process.env.GITHUB_REF_NAME !== 'main' || run.head_branch !== 'main' || run.head_sha !== process.env.GITHUB_SHA
             || run.display_title !== 'Native validate all ' + process.env.REVISION
             || run.status !== 'completed' || run.conclusion !== 'success'
             || JSON.stringify(actual) !== JSON.stringify(expected) || jobs.some(job => job.conclusion !== 'success')) {
