@@ -102,6 +102,7 @@ jobs:
           const before=tree('artifact-source'), after=tree('source')
           const allowed=new Set([
             'app/scripts/check-native-host-start.mjs',
+            'app/scripts/check-native-windows-installer.mjs',
             'app/scripts/check-native-desktop-e2e.mjs',
             'app/scripts/check-native-cua-product-actions.mjs',
             'app/scripts/native-browser-product-e2e.mjs',
@@ -188,7 +189,7 @@ jobs:
               const staged=join(fixture,name);copyFileSync(join(artifacts,name),staged)
               const install=join(process.env.RUNNER_TEMP,'dshark-nsis-e2e-'+process.env.GITHUB_RUN_ID+'-'+process.env.GITHUB_RUN_ATTEMPT,'DSHark')
               const result=spawnSync(process.execPath,[join(source,'scripts/check-native-windows-installer.mjs'),staged,install],{env:process.env,encoding:'utf8',timeout:420000})
-              for(const line of String(result.stdout||'').split(/\r?\n/)) { if(/^NATIVE_INSTALLER_PASS version=[0-9.]+ platform=win32 wizard=next-install-finish install=owned-temp runOnFinish=disabled$/.test(line))console.log(line); else if(/^NATIVE_INSTALLER_FAIL phase=[a-z-]+/.test(line))console.log(line.match(/^NATIVE_INSTALLER_FAIL phase=[a-z-]+/)[0]); }
+              for(const line of String(result.stdout||'').split(/\r?\n/)) { if(/^NATIVE_INSTALLER_PASS version=[0-9.]+ platform=win32 wizard=next-install-finish install=owned-temp runOnFinish=disabled$/.test(line))console.log(line); else if(/^NATIVE_INSTALLER_FAIL phase=[a-z-]+/.test(line))console.log(line.match(/^NATIVE_INSTALLER_FAIL phase=[a-z-]+/)[0]); else if(/^NATIVE_INSTALLER_ACTION phase=[a-z-]+ state=(?:english-controls|uncertain)$/.test(line))console.log(line); }
               if(result.status!==0||!String(result.stdout).includes('NATIVE_INSTALLER_PASS'))throw Error('English Windows installer wizard acceptance failed')
               process.exit(0)
             }
@@ -223,7 +224,7 @@ jobs:
           }
           if(process.env.QA_MODE==='computer'){
             const result=launch(join(source,'scripts/check-native-packaged.mjs'),['--components-only',executable],{DSHARK_NATIVE_QA_CUA_ACTIONS:'1'},600000)
-            for(const line of (String(result.stdout||'')+'\n'+String(result.stderr||'')).split(/\r?\n/))if(/^(?:NATIVE_CHECK_ACTION phase=(?:computer-fixture|computer) state=(?:observed|passed)|NATIVE_CHECK_FAILED phase=[a-z-]+ code=[A-Z0-9_-]+|NATIVE_CHECK_PROVIDER state=[a-z-]+)$/.test(line))console.log(line)
+            for(const line of (String(result.stdout||'')+'\n'+String(result.stderr||'')).split(/\r?\n/))if(/^(?:NATIVE_CHECK_ACTION phase=(?:computer-fixture|computer|computer-model|computer-consent|computer-tool) state=(?:observed|passed|confirmed|sent|granted|computer_begin|cua-(?:getApp|listWindows|getState|click)|cua_driver_native__(?:list_windows|get_window_state|click))|NATIVE_CHECK_FAILED phase=[a-z-]+ code=[A-Z0-9_-]+|NATIVE_CHECK_PROVIDER state=[a-z-]+)$/.test(line))console.log(line)
             if(result.status!==0||!String(result.stdout).includes('NATIVE_CHECK_ACTION phase=computer state=passed'))throw Error('Native Computer Use action acceptance failed')
           }else{
             const result=launch(join(source,'scripts/check-native-desktop-e2e.mjs'),[executable],{
@@ -236,6 +237,8 @@ jobs:
               const evidence=/^NATIVE_GUI_PASS platform=(linux|darwin|win32) version=0\.0\.10 composer=settings-help-about-return elements=([1-9][0-9]*) modelRequests=([1-9][0-9]*) startup=(real|normal-cold-ego) browser=open-snapshot-click-snapshot fixtureReceipt=true$/.exec(line)
               if(evidence&&evidence[1]===platform&&Number(evidence[3])>=4&&evidence[4]===expectedStartup){console.log(line);passed=true}
               else if(/^NATIVE_GUI_FAIL phase=[a-z-]+/.test(line))console.log(line.match(/^NATIVE_GUI_FAIL phase=[a-z-]+/)[0])
+              else if(/^NATIVE_GUI_DIAGNOSTIC phase=normal-startup action=(?:Set-up observed=owner-dialog|Continue observed=EGO-ready)$/.test(line))console.log(line)
+              else if(/^NATIVE_GUI_DIAGNOSTIC phase=normal-startup vendor=(?:verified-welcome-screen|welcome|import-choice|installer|complete)(?: |$)/.test(line))console.log(line.match(/^NATIVE_GUI_DIAGNOSTIC phase=normal-startup vendor=[a-z-]+/)[0])
             }
             if(result.status!==0||!passed)throw Error('Native Browser Use normal startup and action acceptance failed')
           }
