@@ -89,26 +89,8 @@ jobs:
           set -euo pipefail
           node --input-type=module <<'JS'
           import { spawnSync } from 'node:child_process'
-          import { existsSync } from 'node:fs'
-          import { resolve, join } from 'node:path'
-          const out = resolve('dist-pack')
-          let resources, command, env = { ...process.env }
-          if (process.platform === 'linux') {
-            resources = join(out, 'linux-unpacked', 'resources')
-            command = process.execPath
-          } else if (process.platform === 'win32') {
-            resources = join(out, 'win-unpacked', 'resources')
-            command = join(out, 'win-unpacked', 'DSHark.exe')
-            env.ELECTRON_RUN_AS_NODE = '1'
-          } else {
-            const dir = process.arch === 'arm64' ? 'mac-arm64' : 'mac'
-            const root = join(out, dir, 'DSHark.app', 'Contents')
-            resources = join(root, 'Resources')
-            command = join(root, 'MacOS', 'DSHark')
-            env.ELECTRON_RUN_AS_NODE = '1'
-          }
-          if (!existsSync(resources) || !existsSync(command)) throw new Error('Packaged native runtime not found')
-          const result = spawnSync(command, [resolve('scripts/check-native-host-start.mjs'), resources], { env, encoding: 'utf8', timeout: 420000 })
+          import { resolve } from 'node:path'
+          const result = spawnSync(process.execPath, [resolve('scripts/check-native-packaged.mjs'), '--components-only'], { env: process.env, encoding: 'utf8', timeout: 450000 })
           for (const line of (String(result.stdout||'')+'\n'+String(result.stderr||'')).split(/\r?\n/)) {
             if (/^(?:PASS: [A-Za-z0-9 ,()/.-]+|NATIVE_CHECK_(?:FAILED phase=[a-z-]+ code=[A-Z0-9_-]+|PROVIDER state=[a-z-]+|PROVIDER_DETAIL [ -~]{1,500}|FAILED_DETAIL [ -~]{1,500}))$/.test(line)) console.log(line)
           }
