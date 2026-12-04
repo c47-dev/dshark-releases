@@ -1,0 +1,139 @@
+name: Native GUI capability probe
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  probe:
+    name: Probe (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, macos-26, macos-26-intel, ubuntu-24.04]
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - name: Install pinned probe dependencies
+        shell: bash
+        run: |
+          mkdir native-gui-probe
+          cd native-gui-probe
+          npm init -y
+          npm install --save-exact --no-audit --no-fund electron@44.7.0 @trycua/cua-driver@0.28.0
+          node -e "require('node:fs').existsSync('node_modules/electron/path.txt') || require('node:child_process').execFileSync(process.execPath,['node_modules/electron/install.js'],{stdio:'inherit'})"
+      - name: Run isolated Electron and native driver probe
+        shell: bash
+        working-directory: native-gui-probe
+        run: |
+          cat > fixture.cjs <<'JS'
+          const {app, BrowserWindow} = require('electron')
+          const assert = require('node:assert/strict')
+          const {createServer} = require('node:http')
+          const {writeFileSync} = require('node:fs')
+          const {join} = require('node:path')
+          const [root, marker] = process.argv.slice(2)
+          app.setPath('userData', join(root, 'state'))
+          app.commandLine.appendSwitch('disable-background-networking')
+          const html = '<!doctype html><title>'+marker+'</title><style>body{margin:0}button{position:fixed;inset:0;font-size:32px}input{position:fixed;left:5px;top:5px;opacity:0;pointer-events:none}</style><button id="button">DSHark synthetic native fixture</button><input id="input"><script>document.getElementById("button").onclick=()=>{document.title='+JSON.stringify(marker+' clicked')+';document.getElementById("input").focus()};document.getElementById("input").oninput=e=>{if(e.target.value==="dshark-probe"){document.title='+JSON.stringify(marker+' typed')+'}}</script>'
+          const server = createServer((req,res)=>{
+            if(req.url!=='/'){res.writeHead(404).end();return}
+            res.writeHead(200,{'Content-Type':'text/html','Cache-Control':'no-store'});res.end(html)
+          })
+          app.whenReady().then(async()=>{
+            await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+            const origin = 'http://127.0.0.1:'+server.address().port
+            const win = new BrowserWindow({width:640,height:480,show:true,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,partition:'dshark-native-probe'}})
+            const ses=win.webContents.session
+            ses.setPermissionRequestHandler((_contents,_permission,reply)=>reply(false))
+            ses.webRequest.onBeforeRequest({urls:['*://*/*']},(request,reply)=>reply({cancel:new URL(request.url).origin!==origin}))
+            await win.loadURL(origin+'/')
+            const dbg=win.webContents.debugger
+            dbg.attach('1.3')
+            const dom=await dbg.sendCommand('DOM.getDocument',{depth:2})
+            assert.ok(dom.root.nodeId)
+            const {data}=await dbg.sendCommand('Page.captureScreenshot',{format:'png'})
+            assert.equal(Buffer.from(data,'base64').subarray(0,8).toString('hex'),'89504e470d0a1a0a')
+            dbg.detach()
+            assert.equal(win.webContents.getTitle(),marker)
+            assert.equal(win.webContents.getLastWebPreferences().sandbox,true)
+            writeFileSync(join(root,'ready.json'),JSON.stringify({pid:process.pid,chromium:process.versions.chrome,electron:process.versions.electron,browserDom:true,browserPng:true}))
+            win.focus()
+            win.on('closed',()=>{server.close();app.quit()})
+          }).catch(e=>{console.error('FIXTURE_ERROR',e.name,e.message);server.close();app.exit(1)})
+          JS
+          cat > probe.mjs <<'JS'
+          import assert from 'node:assert/strict'
+          import {spawn} from 'node:child_process'
+          import {once} from 'node:events'
+          import {mkdtemp,readFile,rm} from 'node:fs/promises'
+          import {tmpdir} from 'node:os'
+          import {join,resolve} from 'node:path'
+          import {randomUUID} from 'node:crypto'
+          import {setTimeout as sleep} from 'node:timers/promises'
+          import electron from 'electron'
+          import {CuaDriver} from '@trycua/cua-driver'
+          const root=await mkdtemp(join(tmpdir(),'dshark-native-gui-')), marker='DSHark-Probe-'+randomUUID()
+          let child, ended, driver, phase='launch'
+          let childLog=''
+          const wait=async(fn,ms=20000)=>{
+            const deadline=Date.now()+ms
+            do {
+              if(child?.exitCode!==null && child?.exitCode!==undefined) throw Error('fixture exited '+String(child.exitCode)+' '+childLog)
+              const result=await fn();if(result)return result
+              await sleep(250)
+            } while(Date.now()<deadline)
+            throw Error('Timed out: '+phase)
+          }
+          try {
+            const environment=Object.fromEntries(Object.entries(process.env).filter(([name])=>/^(PATH|HOME|USERPROFILE|LOCALAPPDATA|APPDATA|SYSTEMROOT|WINDIR|TEMP|TMP|TMPDIR|DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR|LANG|LC_ALL)$/i.test(name)))
+            child=spawn(electron,[resolve('fixture.cjs'),root,marker],{env:environment,stdio:['ignore','pipe','pipe']})
+            ended=once(child,'close');ended.catch(()=>{})
+            child.stderr.on('data',chunk=>{childLog=(childLog+chunk).slice(-1200)})
+            const ready=await wait(async()=>{try{return JSON.parse(await readFile(join(root,'ready.json'),'utf8'))}catch(e){if(e.code==='ENOENT')return;throw e}},30000)
+            assert.equal(ready.pid,child.pid)
+            console.log(JSON.stringify({platform:process.platform,arch:process.arch,...ready,pid:undefined}))
+            phase='native driver initialization'
+            driver=CuaDriver.create()
+            const call=async(name,args)=>{
+              const r=await driver.callTool(name,JSON.stringify(args),{signal:AbortSignal.timeout(15000)})
+              if(r.isError)throw Error(name+' failed: '+(r.errorCode||'native tool error'))
+              return JSON.parse(r.rawJson)
+            }
+            const windows=async()=>{const r=await call('list_windows',{pid:ready.pid});assert.ok(Array.isArray(r.structuredContent?.windows),'Native window list missing');return r.structuredContent.windows}
+            phase='native window discovery'
+            const window=await wait(async()=>{
+              const matches=(await windows()).filter(w=>w.pid===ready.pid&&w.title===marker&&w.is_on_screen)
+              assert.ok(matches.length<=1,'Ambiguous fixture window')
+              return matches[0]
+            })
+            assert.ok(Number.isSafeInteger(window.window_id),'Unrepresentable fixture window ID')
+            assert.ok(window.bounds.width>=400&&window.bounds.height>=300)
+            const target={kind:'window',pid:ready.pid,window_id:window.window_id}
+            phase='native window screenshot'
+            const shot=await call('get_window_state',{pid:ready.pid,window_id:window.window_id,include_accessibility_tree:false})
+            assert.ok(shot.content?.some(p=>p.type==='image'&&typeof p.data==='string'&&p.data.length>100),'Native screenshot missing')
+            phase='native click'
+            await call('click',{target,x:200,y:150,delivery_mode:'foreground'})
+            await wait(async()=> (await windows()).some(w=>w.window_id===window.window_id&&w.title===marker+' clicked'))
+            phase='native text input'
+            await call('type_text',{target,text:'dshark-probe',delivery_mode:'foreground'})
+            await wait(async()=> (await windows()).some(w=>w.window_id===window.window_id&&w.title===marker+' typed'))
+            console.log(JSON.stringify({nativeWindow:true,nativeScreenshot:true,nativeClick:true,nativeType:true,result:'PASS'}))
+          } catch(error) {
+            console.error(JSON.stringify({phase,result:'FAIL',error:String(error.message).slice(0,1600)}))
+            process.exitCode=1
+          } finally {
+            if(driver){await driver.shutdown();driver.uniffiDestroy?.()}
+            if(child&&child.exitCode===null&&child.signalCode===null) child.kill()
+            if(ended) await Promise.race([ended,sleep(5000)])
+            if(child?.exitCode!==null||child?.signalCode!==null)await rm(root,{recursive:true,force:true})
+          }
+          JS
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            command -v xvfb-run >/dev/null || { echo 'Xvfb is not available on runner'; exit 1; }
+            xvfb-run -a node probe.mjs
+          else
+            node probe.mjs
+          fi
