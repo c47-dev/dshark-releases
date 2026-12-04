@@ -161,7 +161,8 @@ jobs:
         run: |
           set -euo pipefail
           node --input-type=module <<'JS'
-          import { spawnSync } from 'node:child_process'
+          import { spawn, spawnSync } from 'node:child_process'
+          import { createInterface } from 'node:readline'
           import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, existsSync } from 'node:fs'
           import { join, resolve } from 'node:path'
           const fixture = mkdtempSync(join(process.env.RUNNER_TEMP, 'dshark-install-'))
@@ -215,31 +216,60 @@ jobs:
           }
           if(!existsSync(executable)||!existsSync(resources))throw Error('Installed native app paths are missing')
           console.log('PASS: actual installer/extraction produced native app and resources')
-          const launch = (script, args, extra, timeout) => {
+          const launchParameters = (script, args) => {
             const command=platform==='linux'?'xvfb-run':process.execPath
             const parameters=platform==='linux'?['-a','-s','-screen 0 1600x900x24','dbus-run-session','--','sh','-c',
               'openbox >/dev/null 2>&1 & wm=$!; trap "kill $wm 2>/dev/null || true" EXIT; export NO_AT_BRIDGE=0 ACCESSIBILITY_ENABLED=1; gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.a11y.Bus.GetAddress >/dev/null || exit 1; sleep 2; "$@"',
               'native-qa',process.execPath,script,...args]:[script,...args]
+            return [command,parameters]
+          }
+          const launch = (script,args,extra,timeout) => {
+            const [command,parameters]=launchParameters(script,args)
             return spawnSync(command,parameters,{env:{...process.env,...extra},encoding:'utf8',timeout})
+          }
+          const launchFiltered = async (script,args,extra,timeout,acceptLine) => {
+            const [command,parameters]=launchParameters(script,args)
+            const child=spawn(command,parameters,{env:{...process.env,...extra},stdio:['ignore','pipe','pipe'],windowsHide:true,detached:platform!=='win32'})
+            const stdout=createInterface({input:child.stdout,crlfDelay:Infinity})
+            const stderr=createInterface({input:child.stderr,crlfDelay:Infinity})
+            for(const lines of [stdout,stderr])lines.on('line',acceptLine)
+            return await new Promise((resolve,reject)=>{
+              let timedOut=false, drainTimer
+              const timer=setTimeout(()=>{
+                timedOut=true
+                console.log('NATIVE_GUI_FAIL phase=executor-timeout')
+                if(platform==='win32'&&child.pid)spawnSync('taskkill',['/pid',String(child.pid),'/T','/F'],{stdio:'ignore',windowsHide:true,timeout:10000})
+                else if(child.pid)try{process.kill(-child.pid,'SIGKILL')}catch{child.kill('SIGKILL')}
+                drainTimer=setTimeout(()=>{
+                  stdout.close();stderr.close()
+                  child.stdout.destroy();child.stderr.destroy()
+                  child.unref()
+                  resolve(1)
+                },5000)
+              },timeout)
+              child.once('error',error=>{clearTimeout(timer);clearTimeout(drainTimer);reject(error)})
+              child.once('close',code=>{clearTimeout(timer);clearTimeout(drainTimer);resolve(timedOut?1:code)})
+            })
           }
           if(process.env.QA_MODE==='computer'){
             const result=launch(join(source,'scripts/check-native-packaged.mjs'),['--components-only',executable],{DSHARK_NATIVE_QA_CUA_ACTIONS:'1'},600000)
-            for(const line of (String(result.stdout||'')+'\n'+String(result.stderr||'')).split(/\r?\n/))if(/^(?:NATIVE_CHECK_ACTION phase=(?:computer-fixture|computer|computer-model|computer-consent|computer-tool) state=(?:observed|passed|confirmed|sent|granted|response-observed|mock-rejected|completion-missing|response-missing|computer_begin|cua-(?:getApp|listWindows|getState|click)|cua_driver_native__(?:list_windows|get_window_state|click))|NATIVE_CHECK_FAILED phase=[a-z-]+ code=[A-Z0-9_-]+|NATIVE_CHECK_PROVIDER state=[a-z-]+)$/.test(line))console.log(line)
+            for(const line of (String(result.stdout||'')+'\n'+String(result.stderr||'')).split(/\r?\n/))if(/^(?:NATIVE_CHECK_ACTION phase=(?:computer-fixture|computer|computer-model|computer-consent|computer-tool) state=(?:observed|passed|confirmed|sent|granted|executable-confirmed|spawned|window-observed|pid-confirmed|name-confirmed|response-observed|mock-rejected|completion-missing|response-missing|computer_begin|cua-(?:getApp|listWindows|getState|click)|cua_driver_native__(?:list_windows|get_window_state|click))|NATIVE_CHECK_FAILED phase=[a-z-]+ code=[A-Z0-9_-]+|NATIVE_CHECK_PROVIDER state=[a-z-]+)$/.test(line))console.log(line)
             if(result.status!==0||!String(result.stdout).includes('NATIVE_CHECK_ACTION phase=computer state=passed'))throw Error('Native Computer Use action acceptance failed')
           }else{
-            const result=launch(join(source,'scripts/check-native-desktop-e2e.mjs'),[executable],{
-              ...(platform==='linux'?{DSHARK_NATIVE_GUI_REAL_STARTUP:'1'}:{DSHARK_NATIVE_GUI_NORMAL_STARTUP:'1'}),
-              DSHARK_NATIVE_GUI_BROWSER_PRODUCT:'1',
-            },1050000)
             const expectedStartup=platform==='linux'?'real':'normal-cold-ego'
             let passed=false
-            for(const line of String(result.stdout||'').split(/\r?\n/)){
+            const acceptLine=line=>{
               const evidence=/^NATIVE_GUI_PASS platform=(linux|darwin|win32) version=0\.0\.10 composer=settings-help-about-return elements=([1-9][0-9]*) modelRequests=([1-9][0-9]*) startup=(real|normal-cold-ego) browser=open-snapshot-click-snapshot fixtureReceipt=true$/.exec(line)
               if(evidence&&evidence[1]===platform&&Number(evidence[3])>=4&&evidence[4]===expectedStartup){console.log(line);passed=true}
               else if(/^NATIVE_GUI_FAIL phase=[a-z-]+/.test(line))console.log(line.match(/^NATIVE_GUI_FAIL phase=[a-z-]+/)[0])
+              else if(/^NATIVE_GUI_DIAGNOSTIC phase=normal-startup status=(?:runtime-ready|vendor-observed|owner-setup-completed-vendor-not-observed|owner-window-no-setup|owner-window-not-observed)$/.test(line))console.log(line)
               else if(/^NATIVE_GUI_DIAGNOSTIC phase=normal-startup action=(?:Set-up observed=owner-dialog|Continue observed=EGO-ready)$/.test(line))console.log(line)
               else if(/^NATIVE_GUI_DIAGNOSTIC phase=normal-startup vendor=(?:verified-welcome-screen|welcome|import-choice|installer|complete)(?: |$)/.test(line))console.log(line.match(/^NATIVE_GUI_DIAGNOSTIC phase=normal-startup vendor=[a-z-]+/)[0])
             }
-            if(result.status!==0||!passed)throw Error('Native Browser Use normal startup and action acceptance failed')
+            const status=await launchFiltered(join(source,'scripts/check-native-desktop-e2e.mjs'),[executable],{
+              ...(platform==='linux'?{DSHARK_NATIVE_GUI_REAL_STARTUP:'1'}:{DSHARK_NATIVE_GUI_NORMAL_STARTUP:'1'}),
+              DSHARK_NATIVE_GUI_BROWSER_PRODUCT:'1',
+            },1050000,acceptLine)
+            if(status!==0||!passed)throw Error('Native Browser Use normal startup and action acceptance failed')
           }
           JS
