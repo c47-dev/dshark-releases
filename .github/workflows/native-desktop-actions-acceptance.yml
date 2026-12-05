@@ -28,7 +28,7 @@ on:
         description: Browser Use, Computer Use, or interactive English installer
         required: true
         type: choice
-        options: [browser, computer, installer]
+        options: [gui, browser, computer, installer]
 permissions:
   contents: read
   actions: read
@@ -106,6 +106,7 @@ jobs:
             'app/scripts/check-native-desktop-e2e.mjs',
             'app/scripts/check-native-cua-product-actions.mjs',
             'app/scripts/native-browser-product-e2e.mjs',
+            'app/scripts/native-settings-observation.mjs',
             'app/scripts/native-cua-ego-onboarding.mjs',
             'app/scripts/check-native-ego-setup.mjs',
             'app/scripts/native-ego-welcome-evidence.mjs',
@@ -256,11 +257,13 @@ jobs:
             for(const line of (String(result.stdout||'')+'\n'+String(result.stderr||'')).split(/\r?\n/))if(/^(?:NATIVE_CHECK_ACTION phase=(?:computer-fixture|computer|computer-model|computer-consent|computer-tool) state=(?:observed|passed|confirmed|sent|granted|executable-confirmed|spawned|window-observed|pid-confirmed|name-confirmed|response-observed|mock-rejected|completion-missing|response-missing|computer_begin|cua-(?:getApp|listWindows|getState|click)|cua_driver_native__(?:list_apps|list_windows|get_window_state|click))|NATIVE_CHECK_FAILED phase=[a-z-]+ code=[A-Z0-9_-]+|NATIVE_CHECK_PROVIDER state=[a-z-]+)$/.test(line))console.log(line)
             if(result.status!==0||!String(result.stdout).includes('NATIVE_CHECK_ACTION phase=computer state=passed'))throw Error('Native Computer Use action acceptance failed')
           }else{
+            const browserMode=process.env.QA_MODE==='browser'
             const expectedStartup=platform==='linux'?'real':'normal-cold-optional'
             let passed=false
             const acceptLine=line=>{
-              const evidence=/^NATIVE_GUI_PASS platform=(linux|darwin|win32) version=0\.0\.10 composer=settings-help-about-return elements=([1-9][0-9]*) modelRequests=([1-9][0-9]*) startup=(real|normal-cold-optional) browser=open-snapshot-click-snapshot fixtureReceipt=true$/.exec(line)
-              if(evidence&&evidence[1]===platform&&Number(evidence[3])>=4&&evidence[4]===expectedStartup){console.log(line);passed=true}
+              const evidence=/^NATIVE_GUI_PASS platform=(linux|darwin|win32) version=0\.0\.10 composer=settings-help-about-return elements=([1-9][0-9]*) modelRequests=([0-9]+) startup=(real|normal-cold-optional)( browser=open-snapshot-click-snapshot fixtureReceipt=true)?$/.exec(line)
+              if(evidence&&evidence[1]===platform&&evidence[4]===expectedStartup&&
+                (browserMode?Number(evidence[3])>=4&&Boolean(evidence[5]):Number(evidence[3])===0&&!evidence[5])){console.log(line);passed=true}
               else if(/^NATIVE_GUI_FAIL phase=[a-z-]+/.test(line))console.log(line.match(/^NATIVE_GUI_FAIL phase=[a-z-]+/)[0])
               else if(/^NATIVE_GUI_DIAGNOSTIC phase=normal-startup status=(?:runtime-ready|vendor-observed|owner-setup-completed-vendor-not-observed|owner-window-no-setup|owner-window-not-observed)$/.test(line))console.log(line)
               else if(/^NATIVE_GUI_DIAGNOSTIC phase=normal-startup action=(?:Set-up observed=owner-dialog|Continue observed=EGO-ready)$/.test(line))console.log(line)
@@ -268,8 +271,8 @@ jobs:
             }
             const status=await launchFiltered(join(source,'scripts/check-native-desktop-e2e.mjs'),[executable],{
               ...(platform==='linux'?{DSHARK_NATIVE_GUI_REAL_STARTUP:'1'}:{DSHARK_NATIVE_GUI_NORMAL_STARTUP:'1'}),
-              DSHARK_NATIVE_GUI_BROWSER_PRODUCT:'1',
-            },1050000,acceptLine)
-            if(status!==0||!passed)throw Error('Native Browser Use normal startup and action acceptance failed')
+              ...(browserMode?{DSHARK_NATIVE_GUI_BROWSER_PRODUCT:'1'}:{}),
+            },browserMode?1050000:420000,acceptLine)
+            if(status!==0||!passed)throw Error('Native installed GUI acceptance failed')
           }
           JS
