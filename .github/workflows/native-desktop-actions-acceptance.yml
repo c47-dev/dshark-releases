@@ -266,7 +266,7 @@ jobs:
                 (browserMode?Number(evidence[3])>=4&&Boolean(evidence[5]):Number(evidence[3])===0&&!evidence[5])){console.log(line);passed=true}
               else if(/^NATIVE_GUI_FAIL phase=[a-z-]+/.test(line))console.log(line.match(/^NATIVE_GUI_FAIL phase=[a-z-]+/)[0])
               else if(/^NATIVE_GUI_DIAGNOSTIC phase=provider-settings toolsMatches=[0-9]+ navMatches=[0-9]+ browserMatches=[0-9]+ computerMatches=[0-9]+$/.test(line))console.log(line)
-              else if(/^NATIVE_GUI_DIAGNOSTIC phase=composer state=(?:ax-unavailable|startup-error|location-setup|model-setup|startup-loading|other-window) startupClass=(?:unknown|sandbox|display|native-library|fatal)$/.test(line))console.log(line)
+              else if(/^NATIVE_GUI_DIAGNOSTIC phase=composer state=(?:ax-unavailable|startup-error|location-setup|model-setup|startup-loading|other-window) startupClass=(?:unknown|sandbox|display|native-library|fatal) stage=(?:unknown|start-shown|engine-ready|team-ready|team-timeout|team-shown) failure=(?:sdk-tool|sdk-transport|window-not-ready|ax-timeout|app-exit|other)$/.test(line))console.log(line)
               else if(/^NATIVE_GUI_DIAGNOSTIC phase=normal-startup status=(?:runtime-ready|vendor-observed|owner-setup-completed-vendor-not-observed|owner-window-no-setup|owner-window-not-observed)$/.test(line))console.log(line)
               else if(/^NATIVE_GUI_DIAGNOSTIC phase=normal-startup action=(?:Set-up observed=owner-dialog|Continue observed=EGO-ready)$/.test(line))console.log(line)
               else if(/^NATIVE_GUI_DIAGNOSTIC phase=normal-startup vendor=(?:verified-welcome-screen|welcome|import-choice|installer|complete)(?: |$)/.test(line))console.log(line.match(/^NATIVE_GUI_DIAGNOSTIC phase=normal-startup vendor=[a-z-]+/)[0])
