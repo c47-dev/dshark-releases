@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [windows-2025, macos-26, macos-26-intel, ubuntu-24.04]
+        runner: [windows-2025, macos-26, ubuntu-24.04]
     steps:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:

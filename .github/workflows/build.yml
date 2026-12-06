@@ -111,7 +111,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [windows-2025, macos-26, macos-26-intel, ubuntu-24.04]
+        runner: [windows-2025, macos-26, ubuntu-24.04]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -168,7 +168,6 @@ jobs:
           cd dist-pack
           case "$RUNNER_LABEL" in
             windows-*) files=("DSHark-$VERSION-win-x64.exe" "DSHark-$VERSION-win-x64.exe.blockmap" latest.yml);;
-            *-intel) files=("DSHark-$VERSION-mac-x64.zip");;
             macos-*) files=("DSHark-$VERSION-mac-arm64.zip");;
             ubuntu-*) files=("DSHark-$VERSION-linux-x86_64.AppImage" "DSHark-$VERSION-linux-amd64.deb" latest-linux.yml);;
           esac

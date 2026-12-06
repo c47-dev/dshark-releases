@@ -15,7 +15,7 @@ on:
         description: Native platform
         required: true
         type: choice
-        options: [windows-2025, macos-26, macos-15, macos-26-intel, ubuntu-24.04]
+        options: [windows-2025, macos-26, macos-15, ubuntu-24.04]
       mode:
         description: Installed-package diagnostics or real native GUI E2E
         required: true

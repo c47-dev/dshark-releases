@@ -22,7 +22,7 @@ on:
         required: true
         default: all
         type: choice
-        options: [all, windows-2025, macos-26, macos-15, macos-26-intel, ubuntu-24.04]
+        options: [all, windows-2025, macos-26, macos-15, ubuntu-24.04]
 permissions:
   contents: read
   actions: read
@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ inputs.runner == 'all' && fromJSON('["windows-2025","macos-15","macos-26-intel","ubuntu-24.04"]') || fromJSON(format('["{0}"]', inputs.runner)) }}
+        runner: ${{ inputs.runner == 'all' && fromJSON('["windows-2025","macos-15","ubuntu-24.04"]') || fromJSON(format('["{0}"]', inputs.runner)) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     defaults:
@@ -55,7 +55,7 @@ jobs:
           import { readFileSync } from 'node:fs'
           const run = JSON.parse(readFileSync(process.argv[2], 'utf8'))
           const { jobs } = JSON.parse(readFileSync(process.argv[3], 'utf8'))
-          const expected = ['windows-2025', 'macos-15', 'macos-26-intel', 'ubuntu-24.04'].map(runner => 'native-desktop (' + runner + ')').sort()
+          const expected = ['windows-2025', 'macos-15', 'ubuntu-24.04'].map(runner => 'native-desktop (' + runner + ')').sort()
           const actual = jobs.map(job => job.name).sort()
           if (run.path !== '.github/workflows/native-desktop-candidate.yml' || run.event !== 'workflow_dispatch'
             || process.env.GITHUB_REF_NAME !== 'main' || run.head_branch !== 'main' || run.head_sha !== process.env.GITHUB_SHA
@@ -176,7 +176,6 @@ jobs:
           mkdir -p ../../../native-installers
           case "$RUNNER_LABEL" in
             windows-*) files=("DSHark-0.0.10-win-x64.exe");;
-            *-intel) files=("DSHark-0.0.10-mac-x64.zip");;
             macos-*) files=("DSHark-0.0.10-mac-arm64.zip");;
             ubuntu-*) files=("DSHark-0.0.10-linux-x86_64.AppImage" "DSHark-0.0.10-linux-amd64.deb");;
           esac

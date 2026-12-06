@@ -23,7 +23,7 @@ on:
         description: Native platform
         required: true
         type: choice
-        options: [all, windows-2025, macos-15, macos-26-intel, ubuntu-24.04]
+        options: [all, windows-2025, macos-15, ubuntu-24.04]
       mode:
         description: Browser Use, Computer Use, or interactive English installer
         required: true
@@ -37,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ inputs.runner == 'all' && (inputs.mode == 'installer' && fromJSON('["windows-2025"]') || fromJSON('["windows-2025","macos-15","macos-26-intel","ubuntu-24.04"]')) || fromJSON(format('["{0}"]', inputs.runner)) }}
+        runner: ${{ inputs.runner == 'all' && (inputs.mode == 'installer' && fromJSON('["windows-2025"]') || fromJSON('["windows-2025","macos-15","ubuntu-24.04"]')) || fromJSON(format('["{0}"]', inputs.runner)) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     defaults:
