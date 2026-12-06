@@ -1,4 +1,5 @@
 name: Build DSHark release
+run-name: DSHark ${{ inputs.channel }} ${{ inputs.version }} ${{ inputs.revision }}
 on:
   workflow_dispatch:
     inputs:
@@ -11,9 +12,17 @@ on:
         required: true
         type: string
       channel:
-        description: Build the release candidate or publish the main build
+        description: Build a candidate, publish a tested beta, or publish the main build
         type: choice
-        options: [candidate, publish]
+        options: [candidate, beta, publish]
+      package_run_id:
+        description: Successful all-platform native package run ID for beta
+        required: false
+        type: string
+      package_workflow_revision:
+        description: Exact trusted main workflow SHA used to build the beta packages
+        required: false
+        type: string
 permissions: {}
 concurrency:
   group: release-${{ inputs.version }}
@@ -27,6 +36,7 @@ env:
   IMAGE: ghcr.io/c47-dev/dshark
 jobs:
   preflight:
+    permissions: {actions: read}
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     steps:
@@ -54,8 +64,28 @@ jobs:
           CHANNEL: ${{ inputs.channel }}
         run: |
           branch=main
-          if [[ $CHANNEL == candidate ]]; then branch="release/$VERSION"; fi
+          if [[ $CHANNEL == candidate || $CHANNEL == beta ]]; then branch="release/$VERSION"; fi
           test "$(gh api "repos/c47-dev/dshark/git/ref/heads/$branch" --jq .object.sha)" = "$REVISION"
+      - name: Verify the native build and exact target jobs
+        if: inputs.channel == 'beta'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE_RUN_ID: ${{ inputs.package_run_id }}
+          PACKAGE_WORKFLOW_REVISION: ${{ inputs.package_workflow_revision }}
+        run: |
+          set -euo pipefail
+          [[ $PACKAGE_RUN_ID =~ ^[0-9]+$ ]]
+          [[ $REVISION =~ ^[0-9a-f]{40}$ ]]
+          [[ $PACKAGE_WORKFLOW_REVISION =~ ^[0-9a-f]{40}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/compare/$PACKAGE_WORKFLOW_REVISION...$GITHUB_SHA" --jq .status | grep -Ex 'ahead|identical'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PACKAGE_RUN_ID" | jq -e --arg title "Native package all $REVISION" --arg workflow "$PACKAGE_WORKFLOW_REVISION" '
+            .path == ".github/workflows/native-desktop-candidate.yml" and .event == "workflow_dispatch"
+            and .head_branch == "main" and .head_sha == $workflow and .display_title == $title and .status == "completed" and .conclusion == "success"
+          ' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PACKAGE_RUN_ID/jobs?per_page=100" | jq -e '
+            ([.jobs[].name] | sort) == ["native-desktop (macos-15)", "native-desktop (ubuntu-24.04)", "native-desktop (windows-2025)"]
+            and all(.jobs[]; .conclusion == "success")
+          ' >/dev/null
   image:
     needs: preflight
     permissions: {contents: read, packages: write}
@@ -106,6 +136,7 @@ jobs:
           docker logout ghcr.io
           docker buildx imagetools inspect "$IMAGE@$digest" --raw | jq -e '[.manifests[].platform.architecture] | sort == ["amd64","arm64"]'
   desktop:
+    if: inputs.channel != 'beta'
     needs: index
     permissions: {contents: read}
     strategy:
@@ -212,3 +243,120 @@ jobs:
           jq -e --slurpfile assets "$RUNNER_TEMP/assets.json" 'all(.installers[]; . as $i | any($assets[0][]; .name == $i.name and .digest == $i.digest))' metadata/dshark-release.json
           gh release edit "v$VERSION" --draft=false --latest
           gh api "repos/$GITHUB_REPOSITORY/releases/latest" | jq -e --arg tag "v$VERSION" '.tag_name == $tag and .draft == false and .prerelease == false'
+  beta:
+    if: inputs.channel == 'beta'
+    needs: index
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions: {actions: read, contents: write}
+    env:
+      PACKAGE_RUN_ID: ${{ inputs.package_run_id }}
+      PACKAGE_WORKFLOW_REVISION: ${{ inputs.package_workflow_revision }}
+      BETA_IMAGE: ${{ needs.index.outputs.image }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - uses: ./.github/actions/source
+        with:
+          app-id: ${{ vars.SOURCE_APP_ID }}
+          private-key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+          revision: ${{ inputs.revision }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          run-id: ${{ inputs.package_run_id }}
+          github-token: ${{ github.token }}
+          pattern: native-build-only-*
+          path: installers
+      - name: Verify the release manifest and installers
+        run: |
+          set -euo pipefail
+          test "$(git -C source rev-parse HEAD)" = "$REVISION"
+          test "$(node -p "require('./source/app/package.json').version")" = "$VERSION"
+          mkdir verified
+          node --input-type=module <<'JS'
+          import { renameSync, writeFileSync } from 'node:fs'
+          import { verifyNativeArtifactManifest } from './source/app/scripts/native-artifact-manifest.mjs'
+          const { VERSION: version, REVISION: revision, BETA_IMAGE: image, PACKAGE_RUN_ID: packageRun, PACKAGE_WORKFLOW_REVISION: packageWorkflowRevision } = process.env
+          const targets = [
+            ['macos-26', 'darwin', 'arm64'],
+            ['ubuntu-24.04', 'linux', 'x64'],
+            ['windows-2025', 'win32', 'x64'],
+          ]
+          const installers = []
+          for (const [runner, platform, arch] of targets) {
+            const directory = 'installers/native-build-only-' + runner
+            const manifest = await verifyNativeArtifactManifest(directory, { revision, version, platform, arch })
+            for (const file of manifest.files) {
+              renameSync(directory + '/' + file.name, 'verified/' + file.name)
+              installers.push({ ...file, platform, arch })
+            }
+          }
+          const tag = 'v' + version + '-beta.' + revision.slice(0, 8)
+          writeFileSync('verified/dshark-beta.json', JSON.stringify({ schema: 1, tag, version, revision, image, packageRun, packageWorkflowRevision, installers }, null, 2) + '\n')
+          writeFileSync('verified/SHA256SUMS.txt', installers.map(file => file.sha256 + '  ' + file.name).join('\n') + '\n')
+          JS
+          (cd verified && sha256sum -c SHA256SUMS.txt)
+          unzip -tq "verified/DSHark-$VERSION-mac-arm64.zip"
+          dpkg-deb --info "verified/DSHark-$VERSION-linux-amd64.deb" >/dev/null
+          docker buildx imagetools inspect "$BETA_IMAGE" --raw | jq -e '[.manifests[].platform.architecture] | sort == ["amd64","arm64"]' >/dev/null
+      - name: Publish verified assets as a prerelease
+        run: |
+          set -euo pipefail
+          tag=$(jq -er .tag verified/dshark-beta.json)
+          stable=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          tag_ref="refs/tags/$tag"
+          tag_sha=$(git ls-remote --refs "https://github.com/$GITHUB_REPOSITORY.git" "$tag_ref" | cut -f 1)
+          test -z "$tag_sha" || test "$tag_sha" = "$GITHUB_SHA"
+          cat > notes.md <<EOF
+          DSHark $VERSION beta for manual acceptance.
+
+          - Windows x64: run the EXE installer.
+          - macOS Apple Silicon: extract the app and move it to Applications.
+          - Linux x64: use the DEB or AppImage.
+          - Linux Web (amd64 and arm64): \`$BETA_IMAGE\`.
+
+          Source revision: \`$REVISION\`.
+          Native packages: https://github.com/$GITHUB_REPOSITORY/actions/runs/$PACKAGE_RUN_ID
+          Linux Web image: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+          Check the installer bytes against SHA256SUMS.txt. Beta builds use manual downloads.
+          EOF
+          if ! gh release view "$tag" --json databaseId,isDraft,isPrerelease,targetCommitish,body > beta-release.json; then
+            gh release create "$tag" --draft --prerelease --latest=false --target "$GITHUB_SHA" --title "DSHark $VERSION Beta (${REVISION:0:8})" --notes-file notes.md
+            gh release view "$tag" --json databaseId,isDraft,isPrerelease,targetCommitish,body > beta-release.json
+          fi
+          jq -e --arg target "$GITHUB_SHA" --rawfile notes notes.md '
+            .isPrerelease and .targetCommitish == $target and (.body | rtrimstr("\n")) == ($notes | rtrimstr("\n"))
+          ' beta-release.json >/dev/null
+          release_id=$(jq -er .databaseId beta-release.json)
+          asset_url="repos/$GITHUB_REPOSITORY/releases/$release_id/assets?per_page=100"
+          cat > "$RUNNER_TEMP/check-beta-assets.py" <<'PY2'
+          import hashlib
+          import json
+          import sys
+          from pathlib import Path
+
+          assets = {asset['name']: asset for asset in json.load(sys.stdin)}
+          paths = {path.name: path for path in Path('verified').iterdir()}
+          assert assets.keys() <= paths.keys(), 'Unexpected release asset'
+          for name, asset in assets.items():
+              path = paths[name]
+              with path.open('rb') as payload:
+                  digest = 'sha256:' + hashlib.file_digest(payload, 'sha256').hexdigest()
+              assert asset['digest'] == digest and asset['size'] == path.stat().st_size, name
+          for name in sorted(paths.keys() - assets.keys()):
+              print(paths[name])
+          PY2
+          checker="$RUNNER_TEMP/check-beta-assets.py"
+          gh api "$asset_url" | python3 "$checker" > missing-assets.txt
+          if jq -e .isDraft beta-release.json >/dev/null; then
+            while IFS= read -r asset; do gh release upload "$tag" "$asset"; done < missing-assets.txt
+            gh api "$asset_url" | python3 "$checker" > missing-assets.txt
+            test ! -s missing-assets.txt
+            gh release edit "$tag" --draft=false --prerelease --latest=false
+          else
+            test ! -s missing-assets.txt
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
+          gh release view "$tag" --json isDraft,isPrerelease,url --jq 'select(.isDraft == false and .isPrerelease == true) | .url' | grep '^https://'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$stable"
