@@ -27,3 +27,5 @@ DSHark is an independent project built on DeepSeek Harness. This repository host
 ## Release channels
 
 Candidate builds use the final version and are identified by their immutable source revision and build run. Alpha/beta releases are public previews; they do not change the stable update feed. Stable publication promotes verified installer bytes and the same container digest without recompiling or rebuilding. Only reviewed distribution artifacts and synthetic test results are published; the development repository remains private.
+
+A same-version hotfix is published under a distinct immutable `vX.Y.Z-hotfix.<build-run>` preview tag. It is a manual download; it never replaces the original stable assets or changes the stable auto-update feed.

@@ -11,6 +11,10 @@ on:
         description: Exact 40-character private source SHA
         required: true
         type: string
+      candidate_ref:
+        description: Optional immutable hotfix candidate ref (release/VERSION-hotfix.N)
+        required: false
+        type: string
       channel:
         description: Build an admitted immutable release candidate
         type: choice
@@ -62,9 +66,18 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.reader.outputs.token }}
           CHANNEL: ${{ inputs.channel }}
+          CANDIDATE_REF: ${{ inputs.candidate_ref }}
         run: |
           set -euo pipefail
-          test "$(gh api "repos/c47-dev/dshark/git/ref/heads/release/$VERSION" --jq .object.sha 2>/dev/null)" = "$REVISION"
+          branch="release/$VERSION"
+          if [[ -n $CANDIDATE_REF ]]; then
+            [[ $CANDIDATE_REF == "release/$VERSION-hotfix."* ]]
+            suffix=${CANDIDATE_REF#release/$VERSION-hotfix.}
+            [[ $suffix =~ ^[1-9][0-9]*$ ]]
+            branch="$CANDIDATE_REF"
+            gh api "repos/c47-dev/dshark/git/ref/tags/v$VERSION" --jq .object.sha >/dev/null 2>&1
+          fi
+          test "$(gh api "repos/c47-dev/dshark/git/ref/heads/$branch" --jq .object.sha 2>/dev/null)" = "$REVISION"
           test "$(gh api "repos/c47-dev/dshark/git/ref/tags/ci-admitted/$REVISION" --jq 'select(.object.type == "commit") | .object.sha' 2>/dev/null)" = "$REVISION"
   image:
     needs: preflight
@@ -206,6 +219,7 @@ jobs:
           fi
           cd app
           checked desktop-package desktop-build.log npm run dist -- -c.publish.provider=generic -c.publish.url=https://github.com/c47-dev/dshark-releases/releases/latest/download
+          if [[ $RUNNER_LABEL == ubuntu-24.04 ]]; then checked update-button-ui update-button-ui.log node scripts/check-update-button-ui.mjs; fi
           mkdir -p ../../installers ../../update-metadata
           cd dist-pack
           case "$RUNNER_LABEL" in
