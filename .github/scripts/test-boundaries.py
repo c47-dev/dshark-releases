@@ -22,6 +22,12 @@ class Boundaries(unittest.TestCase):
             self.assertEqual(source().returncode,1)
             (root/'.env').unlink();env['OPENAI_API_KEY']='synthetic fixture'
             self.assertEqual(source().returncode,1)
+            env.pop('OPENAI_API_KEY')
+            (root/'private-only.txt').write_text('synthetic excluded blob')
+            git('add','private-only.txt');git('-c','user.name=Synthetic','-c','user.email=fixture@example.com','commit','-qm','excluded fixture')
+            env['REVISION']=git('rev-parse','HEAD')
+            git('update-index','--skip-worktree','private-only.txt');(root/'private-only.txt').unlink()
+            self.assertEqual(source().returncode,1)
     def test_file_gate(self):
         with tempfile.TemporaryDirectory() as d:
             root=pathlib.Path(d);p=root/'synthetic.txt';p.write_text('public fixture')
@@ -38,6 +44,16 @@ class Boundaries(unittest.TestCase):
             with zipfile.ZipFile(archive,'w',compression=zipfile.ZIP_DEFLATED) as z:z.writestr('data.txt','synthetic fixture')
             self.assertEqual(run('output-boundary.py','tree',root).returncode,0)
             with zipfile.ZipFile(archive,'w',compression=zipfile.ZIP_DEFLATED) as z:z.writestr('.env','synthetic fixture')
+            self.assertEqual(run('output-boundary.py','tree',root).returncode,1)
+    def test_first_party_maps_and_profile_names(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=pathlib.Path(d);vendor=root/'node_modules/dshark/node_modules/public-package';vendor.mkdir(parents=True)
+            (vendor/'src.map').write_text('public fixture')
+            (vendor/'cookies').mkdir();(vendor/'cookies/index.js').write_text('public fixture')
+            self.assertEqual(run('output-boundary.py','tree',root).returncode,0)
+            (root/'node_modules/dshark/private.js.map').write_text('synthetic first-party source map')
+            self.assertEqual(run('output-boundary.py','tree',root).returncode,1)
+            (root/'node_modules/dshark/private.js.map').unlink();(root/'Cookies').write_text('synthetic browser profile')
             self.assertEqual(run('output-boundary.py','tree',root).returncode,1)
     def test_lower_image_layer_gate(self):
         with tempfile.TemporaryDirectory() as d:
