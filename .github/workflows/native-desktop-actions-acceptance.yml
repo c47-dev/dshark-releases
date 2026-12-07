@@ -1,5 +1,5 @@
 name: Native desktop product action acceptance
-run-name: Native actions ${{ inputs.mode }} ${{ inputs.runner }} artifact ${{ inputs.revision }} QA ${{ inputs.qa_revision }}
+run-name: Native actions ${{ inputs.mode }} ${{ inputs.runner }} artifact ${{ inputs.revision }} QA ${{ inputs.qa_revision }} build ${{ inputs.artifact_run_id }}
 on:
   workflow_dispatch:
     inputs:
@@ -23,7 +23,7 @@ on:
         description: Native platform
         required: true
         type: choice
-        options: [all, windows-2025, macos-15, ubuntu-24.04]
+        options: [all, windows-2025, macos-26, ubuntu-24.04]
       mode:
         description: Browser Use, Computer Use, or interactive English installer
         required: true
@@ -37,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ inputs.runner == 'all' && (inputs.mode == 'installer' && fromJSON('["windows-2025"]') || fromJSON('["windows-2025","macos-15","ubuntu-24.04"]')) || fromJSON(format('["{0}"]', inputs.runner)) }}
+        runner: ${{ inputs.runner == 'all' && (inputs.mode == 'installer' && fromJSON('["windows-2025"]') || fromJSON('["windows-2025","macos-26","ubuntu-24.04"]')) || fromJSON(format('["{0}"]', inputs.runner)) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     defaults:
@@ -63,10 +63,10 @@ jobs:
           import { readFileSync } from 'node:fs'
           const run = JSON.parse(readFileSync(process.argv[2], 'utf8'))
           const {jobs}=JSON.parse(readFileSync(process.argv[3], 'utf8'))
-          const target=jobs.filter(job=>job.name==='native-desktop ('+process.env.TARGET_RUNNER+')')
-          if (run.path !== '.github/workflows/native-desktop-candidate.yml' || run.event !== 'workflow_dispatch'
+          const target=jobs.filter(job=>job.name==='desktop ('+process.env.TARGET_RUNNER+')')
+          if (run.path !== '.github/workflows/build.yml' || run.event !== 'workflow_dispatch'
             || process.env.GITHUB_REF_NAME !== 'main' || run.head_branch !== 'main' || run.head_sha !== process.env.BUILD_WORKFLOW_REVISION
-            || run.display_title !== 'Native package all ' + process.env.REVISION
+            || !/^DSHark candidate [0-9]+\.[0-9]+\.[0-9]+ [a-f0-9]{40}$/.test(run.display_title) || !run.display_title.endsWith(' '+process.env.REVISION) || run.status!=='completed' || run.conclusion!=='success'
             || target.length!==1 || target[0].status!=='completed' || target[0].conclusion!=='success') {
             throw new Error('The target package job has not passed for the exact source and workflow revision')
           }
@@ -127,7 +127,7 @@ jobs:
         with:
           run-id: ${{ inputs.artifact_run_id }}
           github-token: ${{ github.token }}
-          name: native-build-only-${{ matrix.runner == 'macos-15' && 'macos-26' || matrix.runner }}
+          name: installers-${{ matrix.runner }}
           path: installers
       - name: Verify installer provenance before installation
         env:
@@ -135,7 +135,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git -C artifact-source rev-parse HEAD)" = "$REVISION"
-          node source/app/scripts/native-artifact-manifest.mjs verify installers "$REVISION"
+          node source/app/scripts/native-artifact-manifest.mjs verify installers "$REVISION" > "$RUNNER_TEMP/native-manifest.log" 2>&1 || { echo "::error::Native artifact verification failed"; exit 1; }
       - name: Prepare source QA dependencies
         run: |
           set -euo pipefail
@@ -172,7 +172,7 @@ jobs:
           const names = readdirSync(artifacts)
           const platform = process.platform
           if(process.env.QA_MODE==='installer'&&platform!=='win32')throw Error('Interactive installer QA is Windows-only')
-          if (process.env.QA_RUNNER==='macos-15' && (platform!=='darwin'||process.arch!=='arm64')) throw Error('Expected Apple Silicon native runner')
+          if (process.env.QA_RUNNER==='macos-26' && (platform!=='darwin'||process.arch!=='arm64')) throw Error('Expected Apple Silicon native runner')
           const home = join(fixture, 'home'), data = join(fixture, 'data'), shell = join(fixture, 'shell'), workspace = join(fixture, 'workspace'), tmp = join(fixture, 'tmp')
           const appdata = join(home, 'AppData', 'Roaming'), local = join(home, 'AppData', 'Local')
           for (const dir of [home,data,shell,workspace,tmp,appdata,local]) mkdirSync(dir,{recursive:true})

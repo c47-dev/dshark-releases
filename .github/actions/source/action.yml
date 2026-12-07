@@ -15,6 +15,18 @@ runs:
         owner: c47-dev
         repositories: dshark
         permission-contents: read
+    - name: Require privately admitted exact revision
+      shell: bash
+      env:
+        GH_TOKEN: ${{ steps.reader.outputs.token }}
+        REVISION: ${{ inputs.revision }}
+      run: |
+        set -euo pipefail
+        [[ "$GITHUB_REF" == refs/heads/main && "$REVISION" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::Invalid source admission request'; exit 1; }
+        if ! admitted=$(gh api "repos/c47-dev/dshark/git/ref/tags/ci-admitted/$REVISION" --jq 'select(.object.type == "commit") | .object.sha' 2>/dev/null); then
+          echo '::error::Private source admission missing'; exit 1
+        fi
+        [[ "$admitted" == "$REVISION" ]] || { echo '::error::Private source admission mismatch'; exit 1; }
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
         repository: c47-dev/dshark
@@ -22,6 +34,32 @@ runs:
         token: ${{ steps.reader.outputs.token }}
         path: source
         persist-credentials: false
+        fetch-depth: 1
+        sparse-checkout-cone-mode: false
+        sparse-checkout: |
+          /.github/workflows/
+          /.gitignore
+          /.gitattributes
+          /.dockerignore
+          /AGENTS.md
+          /README.md
+          /LICENSE
+          /NOTICE
+          /SECURITY_MODEL.md
+          /app/
+          /dshark/
+          /web/
+          /scripts/
+          /mobile/package.json
+          /mobile/package-lock.json
+          /mobile/app.json
+          /qa/package.json
+          /qa/package-lock.json
     - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
       with:
-        node-version: 24
+        node-version: 24.21.0
+    - name: Verify admitted input boundary and isolate build environment
+      shell: bash
+      env:
+        REVISION: ${{ inputs.revision }}
+      run: node .github/scripts/source-boundary.mjs source

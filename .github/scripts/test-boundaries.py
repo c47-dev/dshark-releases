@@ -1,0 +1,93 @@
+"""Offline regression checks using synthetic fixtures only; no secret values or private source."""
+import hashlib,io,json,os,pathlib,subprocess,sys,tarfile,tempfile,unittest,zipfile
+HERE=pathlib.Path(__file__).resolve().parent
+
+def run(script,*args,env=None):
+    return subprocess.run([sys.executable,str(HERE/script),*map(str,args)],capture_output=True,text=True,env=env)
+
+class Boundaries(unittest.TestCase):
+    def test_source_gate(self):
+        with tempfile.TemporaryDirectory() as d:
+            base=pathlib.Path(d); root=base/'source';root.mkdir();(root/'scripts').mkdir()
+            (root/'scripts/release-inputs.json').write_bytes((HERE/'release-inputs.json').read_bytes())
+            (root/'README.md').write_text('synthetic')
+            def git(*args):return subprocess.check_output(['git','-C',str(root),*args],stderr=subprocess.DEVNULL,text=True).strip()
+            git('init','-q');git('add','.');git('-c','user.name=Synthetic','-c','user.email=fixture@example.com','commit','-qm','fixture')
+            env={**os.environ,'REVISION':git('rev-parse','HEAD'),'RUNNER_TEMP':str(base),'GITHUB_ENV':str(base/'env')}
+            for name in list(env):
+                if name.endswith(('_API_KEY','_TOKEN','_ACCESS_TOKEN','_REFRESH_TOKEN','_CLIENT_SECRET','_PASSWORD')):env.pop(name)
+            def source():return subprocess.run(['node',str(HERE/'source-boundary.mjs'),str(root)],env=env,capture_output=True,text=True)
+            self.assertEqual(source().returncode,0)
+            (root/'.env').write_text('synthetic')
+            self.assertEqual(source().returncode,1)
+            (root/'.env').unlink();env['OPENAI_API_KEY']='synthetic fixture'
+            self.assertEqual(source().returncode,1)
+            env.pop('OPENAI_API_KEY')
+            (root/'private-only.txt').write_text('synthetic excluded blob')
+            git('add','private-only.txt');git('-c','user.name=Synthetic','-c','user.email=fixture@example.com','commit','-qm','excluded fixture')
+            env['REVISION']=git('rev-parse','HEAD')
+            git('update-index','--skip-worktree','private-only.txt');(root/'private-only.txt').unlink()
+            self.assertEqual(source().returncode,1)
+    def test_file_gate(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=pathlib.Path(d);p=root/'synthetic.txt';p.write_text('public fixture')
+            self.assertEqual(run('output-boundary.py','tree',root).returncode,0)
+            (root/'.env').write_text('synthetic fixture')
+            self.assertEqual(run('output-boundary.py','tree',root).returncode,1)
+            (root/'.env').unlink()
+            p.write_text('gh'+'p_'+'a'*40)
+            r=run('output-boundary.py','tree',root)
+            self.assertEqual(r.returncode,1);self.assertEqual(r.stderr.strip(),'OUTPUT_BOUNDARY_BLOCKED')
+    def test_nested_archive_gate(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=pathlib.Path(d);archive=root/'synthetic.zip'
+            with zipfile.ZipFile(archive,'w',compression=zipfile.ZIP_DEFLATED) as z:z.writestr('data.txt','synthetic fixture')
+            self.assertEqual(run('output-boundary.py','tree',root).returncode,0)
+            with zipfile.ZipFile(archive,'w',compression=zipfile.ZIP_DEFLATED) as z:z.writestr('.env','synthetic fixture')
+            self.assertEqual(run('output-boundary.py','tree',root).returncode,1)
+    def test_first_party_maps_and_profile_names(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=pathlib.Path(d);vendor=root/'node_modules/dshark/node_modules/public-package';vendor.mkdir(parents=True)
+            (vendor/'src.map').write_text('public fixture')
+            (vendor/'cookies').mkdir();(vendor/'cookies/index.js').write_text('public fixture')
+            self.assertEqual(run('output-boundary.py','tree',root).returncode,0)
+            (root/'node_modules/dshark/private.js.map').write_text('synthetic first-party source map')
+            self.assertEqual(run('output-boundary.py','tree',root).returncode,1)
+            (root/'node_modules/dshark/private.js.map').unlink();(root/'Cookies').write_text('synthetic browser profile')
+            self.assertEqual(run('output-boundary.py','tree',root).returncode,1)
+    def test_lower_image_layer_gate(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=pathlib.Path(d)/'image.tar'
+            def image(name,body):
+                layer=io.BytesIO()
+                with tarfile.open(fileobj=layer,mode='w') as tf:
+                    i=tarfile.TarInfo(name);i.size=len(body);tf.addfile(i,io.BytesIO(body))
+                with tarfile.open(p,'w') as tf:
+                    for n,b in [('manifest.json',json.dumps([{'Config':'config.json','Layers':['layer.tar']}]).encode()),('config.json',b'{}'),('layer.tar',layer.getvalue())]:
+                        i=tarfile.TarInfo(n);i.size=len(b);tf.addfile(i,io.BytesIO(b))
+            image('opt/dshark/synthetic.txt',b'public fixture');self.assertEqual(run('output-boundary.py','image',p).returncode,0)
+            image('opt/dshark/.env',b'synthetic fixture');self.assertEqual(run('output-boundary.py','image',p).returncode,1)
+    def test_promotion_requires_identical_bytes(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=pathlib.Path(d)/'inputs';root.mkdir()
+            version='1.2.3';rev='a'*40;workflow='b'*40;tree='c'*40;img='ghcr.io/c47-dev/dshark@sha256:'+'d'*64
+            groups={'installers-windows-2025':['win-x64.exe'],'installers-macos-26':['mac-arm64.zip'],'installers-ubuntu-24.04':['linux-x86_64.AppImage','linux-amd64.deb'],'updates-windows-2025':['win-x64.exe.blockmap','latest.yml'],'updates-ubuntu-24.04':['latest-linux.yml'],'candidate-record':[],'image-receipt-amd64':[],'image-receipt-arm64':[]}
+            entries=[];def_digest=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
+            def add(p,name=None):entries.append({'name':name or p.name,'bytes':p.stat().st_size,'sha256':def_digest(p)})
+            for group,files in groups.items():
+                sub=root/group;sub.mkdir()
+                for suffix in files:
+                    name=suffix if suffix.startswith('latest') else f'DSHark-{version}-{suffix}'
+                    p=sub/name;p.write_text('synthetic '+name);add(p)
+                    if group.startswith('installers'):add(p,'DSHark-'+suffix)
+            for runner in ['windows-2025','macos-26','ubuntu-24.04']:(root/f'installers-{runner}'/'native-artifact.json').write_text('{}')
+            for arch in ['amd64','arm64']:(root/f'image-receipt-{arch}'/f'{arch}.txt').write_text(img)
+            rec=root/'candidate-record'
+            for name,text in [('dshark-release.json',json.dumps({'commit':rev,'image':img,'tag':'v'+version})),('SHA256SUMS.txt','synthetic sums'),('notes.md','synthetic notes')]:
+                p=rec/name;p.write_text(text);add(p)
+            (rec/'candidate.json').write_text(json.dumps({'schema':1,'version':version,'revision':rev,'sourceTree':tree,'workflow':workflow,'run':'123','image':img,'files':entries}))
+            env={**os.environ,'VERSION':version,'REVISION':rev,'BUILD_RUN_ID':'123','BUILD_WORKFLOW_REVISION':workflow,'SOURCE_TREE':tree}
+            self.assertEqual(run('verify-promotion.py',root,pathlib.Path(d)/'verified',env=env).returncode,0)
+            (root/'installers-windows-2025'/f'DSHark-{version}-win-x64.exe').write_text('tampered')
+            self.assertEqual(run('verify-promotion.py',root,pathlib.Path(d)/'blocked',env=env).returncode,1)
+if __name__=='__main__':unittest.main()
