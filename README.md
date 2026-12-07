@@ -6,7 +6,7 @@ Keep one conversation with your personal assistant, even when the work spans sev
 
 ## Choose your download
 
-Open a published release and use its **Download** table. On a Mac, check **Apple menu → About This Mac** to see whether you have an Apple chip or an Intel processor. On Windows or Linux, match the installer to your operating system and architecture. The table lists the packages available for that release.
+Open a published release and use its **Download** table. macOS packages support Apple Silicon (ARM64); Intel Macs are not supported. On Windows or Linux, match the installer to your operating system and architecture. The table lists the packages available for that release.
 
 If the Releases page is empty, a public download has yet to be published. When a release includes `SHA256SUMS.txt`, you can compare the checksum of your installer against its entry.
 
@@ -23,3 +23,7 @@ In versions with instance updates, open **Settings & Profile → Help & About �
 使用支援實例更新的版本時，可在「設定與個人資料 → 說明與關於」檢查更新。Web 和桌面版都會檢查目前連接的 DSHark 實例；有新版時，由獲授權的擁有人確認安裝。
 
 DSHark is an independent project built on DeepSeek Harness. This repository hosts public distribution material. The development repository is private.
+
+## Release channels
+
+Candidate builds use the final version and are identified by their immutable source revision and build run. Alpha/beta releases are public previews; they do not change the stable update feed. Stable publication promotes verified installer bytes and the same container digest without recompiling or rebuilding. Only reviewed distribution artifacts and synthetic test results are published; the development repository remains private.

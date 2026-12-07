@@ -1,0 +1,6 @@
+[
+  ".github/workflows", ".gitignore", ".gitattributes", ".dockerignore",
+  "AGENTS.md", "README.md", "LICENSE", "NOTICE", "SECURITY_MODEL.md",
+  "app", "dshark", "web", "scripts", "mobile/package.json", "mobile/package-lock.json", "mobile/app.json",
+  "qa/package.json", "qa/package-lock.json"
+]

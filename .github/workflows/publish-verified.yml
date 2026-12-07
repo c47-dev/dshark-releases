@@ -1,0 +1,131 @@
+name: Publish verified DSHark candidate
+run-name: Promote ${{ inputs.channel }} ${{ inputs.version }} build ${{ inputs.build_run_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      version: {type: string, required: true}
+      revision: {type: string, required: true}
+      build_run_id: {type: string, required: true}
+      build_workflow_revision: {type: string, required: true}
+      channel: {type: choice, options: [alpha, beta, stable], required: true}
+      gui_run_id: {type: string, required: true}
+      browser_run_id: {type: string, required: true}
+      windows_computer_run_id: {type: string, required: true}
+      linux_computer_run_id: {type: string, required: true}
+      installer_run_id: {type: string, required: true}
+permissions: {}
+concurrency:
+  group: release-${{ inputs.version }}
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions: {contents: write, actions: read}
+    env:
+      VERSION: ${{ inputs.version }}
+      REVISION: ${{ inputs.revision }}
+      BUILD_RUN_ID: ${{ inputs.build_run_id }}
+      BUILD_WORKFLOW_REVISION: ${{ inputs.build_workflow_revision }}
+      CHANNEL: ${{ inputs.channel }}
+      GUI: ${{ inputs.gui_run_id }}
+      BROWSER: ${{ inputs.browser_run_id }}
+      WIN_COMPUTER: ${{ inputs.windows_computer_run_id }}
+      LINUX_COMPUTER: ${{ inputs.linux_computer_run_id }}
+      INSTALLER: ${{ inputs.installer_run_id }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - name: Verify exact public build and action QA runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ $VERSION =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ && $REVISION =~ ^[a-f0-9]{40}$ && $BUILD_WORKFLOW_REVISION =~ ^[a-f0-9]{40}$ ]]
+          [[ $CHANNEL =~ ^(alpha|beta|stable)$ ]]
+          for id in "$BUILD_RUN_ID" "$GUI" "$BROWSER" "$WIN_COMPUTER" "$LINUX_COMPUTER" "$INSTALLER"; do [[ $id =~ ^[0-9]+$ ]]; done
+          test "$BUILD_WORKFLOW_REVISION" = "$GITHUB_SHA"
+          check_run() {
+            local id="$1" workflow="$2" title="$3" jobs="$4"
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" | jq -e --arg sha "$BUILD_WORKFLOW_REVISION" --arg workflow "$workflow" --arg title "$title" '.head_sha == $sha and .head_branch == "main" and .event == "workflow_dispatch" and .path == $workflow and .display_title == $title and .status == "completed" and .conclusion == "success"' >/dev/null
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" | jq -e --argjson jobs "$jobs" '([.jobs[].name] | sort) == ($jobs | sort) and all(.jobs[]; .conclusion == "success")' >/dev/null
+          }
+          check_run "$BUILD_RUN_ID" .github/workflows/build.yml "DSHark candidate $VERSION $REVISION" '["preflight","image (ubuntu-24.04, amd64)","image (ubuntu-24.04-arm, arm64)","index","desktop (windows-2025)","desktop (macos-26)","desktop (ubuntu-24.04)","candidate"]'
+          qa() { check_run "$1" .github/workflows/native-desktop-actions-acceptance.yml "Native actions $2 $3 artifact $REVISION QA $REVISION build $BUILD_RUN_ID" "$4"; }
+          all='["installed (windows-2025)","installed (macos-26)","installed (ubuntu-24.04)"]'
+          qa "$GUI" gui all "$all"
+          qa "$BROWSER" browser all "$all"
+          qa "$WIN_COMPUTER" computer windows-2025 '["installed (windows-2025)"]'
+          qa "$LINUX_COMPUTER" computer ubuntu-24.04 '["installed (ubuntu-24.04)"]'
+          qa "$INSTALLER" installer windows-2025 '["installed (windows-2025)"]'
+      - uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
+        id: reader
+        with:
+          app-id: ${{ vars.SOURCE_APP_ID }}
+          private-key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+          owner: c47-dev
+          repositories: dshark
+          permission-contents: read
+      - name: Verify private approval and source identity
+        env:
+          GH_TOKEN: ${{ steps.reader.outputs.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/c47-dev/dshark/git/ref/tags/ci-admitted/$REVISION" --jq 'select(.object.type == "commit") | .object.sha' 2>/dev/null)" = "$REVISION"
+          # Private QA receipt covers actual VPS DEV digest + physical Mac CUA + independent review and owner approval.
+          test "$(gh api "repos/c47-dev/dshark/git/ref/tags/ci-ready/$VERSION/$REVISION/$BUILD_RUN_ID" --jq 'select(.object.type == "commit") | .object.sha' 2>/dev/null)" = "$REVISION"
+          tree=$(gh api "repos/c47-dev/dshark/git/commits/$REVISION" --jq .tree.sha 2>/dev/null)
+          [[ $tree =~ ^[a-f0-9]{40}$ ]]
+          if [[ $CHANNEL == stable ]]; then
+            main=$(gh api repos/c47-dev/dshark/git/ref/heads/main --jq .object.sha 2>/dev/null)
+            test "$(gh api "repos/c47-dev/dshark/git/ref/tags/v$VERSION" --jq 'select(.object.type == "commit") | .object.sha' 2>/dev/null)" = "$main"
+            test "$(gh api "repos/c47-dev/dshark/git/commits/$main" --jq .tree.sha 2>/dev/null)" = "$tree"
+          else
+            test "$(gh api "repos/c47-dev/dshark/git/ref/heads/release/$VERSION" --jq .object.sha 2>/dev/null)" = "$REVISION"
+          fi
+          echo "SOURCE_TREE=$tree" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          run-id: ${{ inputs.build_run_id }}
+          github-token: ${{ github.token }}
+          path: candidate-inputs
+      - name: Verify immutable release bytes
+        run: |
+          python3 .github/scripts/verify-promotion.py candidate-inputs verified
+          # Installer bytes were inspected before upload; exact digest verification above is the promotion gate.
+      - name: Publish exact verified assets without rebuilding
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=v$VERSION
+          stable=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          if [[ $CHANNEL != stable ]]; then tag="$tag-$CHANNEL.$BUILD_RUN_ID"; fi
+          if gh release view "$tag" >/dev/null 2>&1; then echo 'Existing release: refusing to replace immutable assets'; exit 1; fi
+          mv verified/notes.md notes.md
+          if [[ $CHANNEL != stable ]]; then
+            printf 'DSHark %s preview (candidate build %s). Stable update feed unchanged.\n' "$VERSION" "$BUILD_RUN_ID" > notes.md
+            rm verified/latest.yml verified/latest-linux.yml
+            gh release create "$tag" --draft --prerelease --latest=false --target "$GITHUB_SHA" --title "DSHark $VERSION $CHANNEL" --notes-file notes.md verified/*
+          else
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "DSHark $VERSION" --notes-file notes.md verified/*
+          fi
+          id=$(gh release view "$tag" --json databaseId --jq .databaseId)
+          gh api "repos/$GITHUB_REPOSITORY/releases/$id/assets?per_page=100" > assets.json
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          assets={x['name']:x for x in json.load(open('assets.json'))}
+          local=list(pathlib.Path('verified').iterdir())
+          assert set(assets)=={x.name for x in local}
+          for f in local:
+              with f.open('rb') as stream: digest='sha256:'+hashlib.file_digest(stream,'sha256').hexdigest()
+              assert assets[f.name]['digest']==digest and assets[f.name]['size']==f.stat().st_size
+          PY
+          if [[ $CHANNEL == stable ]]; then
+            gh release edit "$tag" --draft=false --latest
+            test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$tag"
+          else
+            gh release edit "$tag" --draft=false --prerelease --latest=false
+            test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$stable"
+          fi

@@ -34,6 +34,33 @@ runs:
         token: ${{ steps.reader.outputs.token }}
         path: source
         persist-credentials: false
+        fetch-depth: 1
+        sparse-checkout-cone-mode: false
+        sparse-checkout: |
+          /.github/workflows/
+          /.gitignore
+          /.gitattributes
+          /.dockerignore
+          /AGENTS.md
+          /README.md
+          /LICENSE
+          /NOTICE
+          /SECURITY_MODEL.md
+          /app/
+          /dshark/
+          /web/
+          /scripts/
+          /mobile/package.json
+          /mobile/package-lock.json
+          /mobile/app.json
+          /qa/package.json
+          /qa/package-lock.json
     - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
       with:
-        node-version: 24
+        node-version: 24.21.0
+        package-manager-cache: false
+    - name: Verify admitted input boundary and isolate build environment
+      shell: bash
+      env:
+        REVISION: ${{ inputs.revision }}
+      run: node .github/scripts/source-boundary.mjs source
