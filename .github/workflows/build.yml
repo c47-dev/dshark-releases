@@ -12,9 +12,9 @@ on:
         required: true
         type: string
       channel:
-        description: Build a candidate, publish a tested beta, or publish the main build
+        description: Build an admitted immutable release candidate
         type: choice
-        options: [candidate, beta, publish]
+        options: [candidate]
       package_run_id:
         description: Successful all-platform native package run ID for beta
         required: false
@@ -37,7 +37,7 @@ env:
 jobs:
   preflight:
     permissions: {actions: read}
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.channel == 'candidate'
     runs-on: ubuntu-24.04
     steps:
       - name: Check inputs and source credentials
@@ -137,7 +137,7 @@ jobs:
           docker buildx imagetools inspect "$IMAGE@$digest" --raw | jq -e '[.manifests[].platform.architecture] | sort == ["amd64","arm64"]'
   desktop:
     if: inputs.channel != 'beta'
-    needs: index
+    needs: preflight
     permissions: {contents: read}
     strategy:
       fail-fast: false
@@ -157,7 +157,6 @@ jobs:
         working-directory: source
         env:
           DSHARK_RELEASE_BUILD: '1'
-          DSHARK_RELEASE_IMAGE: ${{ needs.index.outputs.image }}
           DSHARK_BASE_URL: http://127.0.0.1:54321
           RUNNER_LABEL: ${{ matrix.runner }}
         run: |
