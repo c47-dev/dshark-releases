@@ -219,6 +219,7 @@ jobs:
           fi
           cd app
           checked desktop-package desktop-build.log npm run dist -- -c.publish.provider=generic -c.publish.url=https://github.com/c47-dev/dshark-releases/releases/latest/download
+          if [[ $RUNNER_LABEL == ubuntu-24.04 ]]; then checked update-button-ui update-button-ui.log node scripts/check-update-button-ui.mjs; fi
           mkdir -p ../../installers ../../update-metadata
           cd dist-pack
           case "$RUNNER_LABEL" in
