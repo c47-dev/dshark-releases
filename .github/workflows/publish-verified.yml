@@ -7,7 +7,7 @@ on:
       revision: {type: string, required: true}
       build_run_id: {type: string, required: true}
       build_workflow_revision: {type: string, required: true}
-      channel: {type: choice, options: [alpha, beta, stable], required: true}
+      channel: {type: choice, options: [alpha, beta, hotfix, stable], required: true}
       gui_run_id: {type: string, required: true}
       browser_run_id: {type: string, required: true}
       windows_computer_run_id: {type: string, required: true}
@@ -43,7 +43,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ $VERSION =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ && $REVISION =~ ^[a-f0-9]{40}$ && $BUILD_WORKFLOW_REVISION =~ ^[a-f0-9]{40}$ ]]
-          [[ $CHANNEL =~ ^(alpha|beta|stable)$ ]]
+          [[ $CHANNEL =~ ^(alpha|beta|hotfix|stable)$ ]]
           for id in "$BUILD_RUN_ID" "$GUI" "$BROWSER" "$WIN_COMPUTER" "$LINUX_COMPUTER" "$INSTALLER"; do [[ $id =~ ^[0-9]+$ ]]; done
           test "$BUILD_WORKFLOW_REVISION" = "$GITHUB_SHA"
           check_run() {
@@ -77,9 +77,11 @@ jobs:
           test "$(gh api "repos/c47-dev/dshark/git/ref/tags/ci-ready/$VERSION/$REVISION/$BUILD_RUN_ID" --jq 'select(.object.type == "commit") | .object.sha' 2>/dev/null)" = "$REVISION"
           tree=$(gh api "repos/c47-dev/dshark/git/commits/$REVISION" --jq .tree.sha 2>/dev/null)
           [[ $tree =~ ^[a-f0-9]{40}$ ]]
-          if [[ $CHANNEL == stable ]]; then
+          if [[ $CHANNEL == stable || $CHANNEL == hotfix ]]; then
             main=$(gh api repos/c47-dev/dshark/git/ref/heads/main --jq .object.sha 2>/dev/null)
-            test "$(gh api "repos/c47-dev/dshark/git/ref/tags/v$VERSION" --jq 'select(.object.type == "commit") | .object.sha' 2>/dev/null)" = "$main"
+            source_tag="v$VERSION"
+            if [[ $CHANNEL == hotfix ]]; then source_tag="$source_tag-hotfix.$BUILD_RUN_ID"; fi
+            test "$(gh api "repos/c47-dev/dshark/git/ref/tags/$source_tag" --jq 'select(.object.type == "commit") | .object.sha' 2>/dev/null)" = "$main"
             test "$(gh api "repos/c47-dev/dshark/git/commits/$main" --jq .tree.sha 2>/dev/null)" = "$tree"
           else
             test "$(gh api "repos/c47-dev/dshark/git/ref/heads/release/$VERSION" --jq .object.sha 2>/dev/null)" = "$REVISION"
@@ -105,7 +107,7 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then echo 'Existing release: refusing to replace immutable assets'; exit 1; fi
           mv verified/notes.md notes.md
           if [[ $CHANNEL != stable ]]; then
-            printf 'DSHark %s preview (candidate build %s). Stable update feed unchanged.\n' "$VERSION" "$BUILD_RUN_ID" > notes.md
+            printf 'DSHark %s preview or same-version hotfix (verified candidate build %s). Manual download only; stable update feed unchanged.\n' "$VERSION" "$BUILD_RUN_ID" > notes.md
             rm verified/latest.yml verified/latest-linux.yml
             gh release create "$tag" --draft --prerelease --latest=false --target "$GITHUB_SHA" --title "DSHark $VERSION $CHANNEL" --notes-file notes.md verified/*
           else
