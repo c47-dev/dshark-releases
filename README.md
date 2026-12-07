@@ -18,7 +18,7 @@ In versions with instance updates, open **Settings & Profile → Help & About �
 
 在 **Chat** 跟 Chief 延續同一段對話，把需要長期跟進的工作放進 **Projects**。每個項目都可以有自己的指示、工作資料夾和工具；回到 Chat 就能接續討論結果。
 
-前往 **Releases**，在版本頁的下載表選擇適合你電腦的安裝檔。Mac 用戶可以在「關於這部 Mac」查看是 Apple 晶片還是 Intel 處理器。若版本頁尚未列出發行版本，即代表公開下載仍未推出。
+前往 **Releases**，在版本頁的下載表選擇適合你電腦的安裝檔。macOS 安裝包只支援 Apple Silicon (ARM64)，不支援 Intel Mac。若版本頁尚未列出發行版本，即代表公開下載仍未推出。
 
 使用支援實例更新的版本時，可在「設定與個人資料 → 說明與關於」檢查更新。Web 和桌面版都會檢查目前連接的 DSHark 實例；有新版時，由獲授權的擁有人確認安裝。
 

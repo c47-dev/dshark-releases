@@ -58,7 +58,6 @@ runs:
     - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
       with:
         node-version: 24.21.0
-        package-manager-cache: false
     - name: Verify admitted input boundary and isolate build environment
       shell: bash
       env:

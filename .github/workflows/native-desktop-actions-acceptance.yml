@@ -135,7 +135,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git -C artifact-source rev-parse HEAD)" = "$REVISION"
-          node source/app/scripts/native-artifact-manifest.mjs verify installers "$REVISION"
+          node source/app/scripts/native-artifact-manifest.mjs verify installers "$REVISION" > "$RUNNER_TEMP/native-manifest.log" 2>&1 || { echo "::error::Native artifact verification failed"; exit 1; }
       - name: Prepare source QA dependencies
         run: |
           set -euo pipefail

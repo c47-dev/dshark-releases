@@ -19,7 +19,7 @@ def safe_name(name):
     normalized=name.replace('\\','/').lower()
     if not parts or '..' in parts or name.startswith(('/', '\\')): fail()
     if any(x in '/'+normalized+'/' for x in ('/.config/gcloud/','/.config/gh/','/.config/claude/','/.local/share/dshark/')): fail('private-file-name')
-    if normalized.endswith('.map') and any(normalized.startswith(x) or '/'+x in normalized for x in ('src/','node_modules/dshark/','node_modules/dshark-engine/','opt/dshark/app/src/','opt/dshark/web/')): fail('private-file-name')
+    if normalized.endswith('.map') and (normalized.startswith('src/') or any('/'+x in '/'+normalized for x in ('node_modules/dshark/','node_modules/dshark-engine/','opt/dshark/app/src/','opt/dshark/web/','resources/app/src/'))): fail('private-file-name')
     for p in parts:
         lower=p.lower()
         if lower in PRIVATE_COMPONENTS or lower in PRIVATE_NAMES or lower.startswith('.env.') or lower.endswith(PRIVATE_SUFFIXES):

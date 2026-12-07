@@ -1,10 +1,10 @@
 import { mkdirSync, readdirSync, copyFileSync, lstatSync } from 'node:fs'
 import { join } from 'node:path'
-import { verifyNativeArtifactManifest } from '../../source/app/scripts/native-artifact-manifest.mjs'
 const [root,out] = process.argv.slice(2)
 const {VERSION:version,REVISION:revision} = process.env
 const targets = [['windows-2025','win32','x64'], ['macos-26','darwin','arm64'], ['ubuntu-24.04','linux','x64']]
 try {
+  const { verifyNativeArtifactManifest } = await import('../../source/app/scripts/native-artifact-manifest.mjs')
   const expected = targets.map(([runner]) => 'installers-'+runner).concat(['updates-windows-2025','updates-ubuntu-24.04','image-receipt-amd64','image-receipt-arm64']).sort()
   if (JSON.stringify(readdirSync(root).sort()) !== JSON.stringify(expected)) throw Error()
   mkdirSync(out)
