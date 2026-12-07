@@ -1,5 +1,6 @@
 """Offline regression checks using synthetic fixtures only; no secret values or private source."""
 import hashlib,io,json,os,pathlib,subprocess,sys,tarfile,tempfile,unittest,zipfile
+sys.dont_write_bytecode=True
 HERE=pathlib.Path(__file__).resolve().parent
 
 def run(script,*args,env=None):
@@ -37,7 +38,7 @@ class Boundaries(unittest.TestCase):
             (root/'.env').unlink()
             p.write_text('gh'+'p_'+'a'*40)
             r=run('output-boundary.py','tree',root)
-            self.assertEqual(r.returncode,1);self.assertEqual(r.stderr.strip(),'OUTPUT_BOUNDARY_BLOCKED')
+            self.assertEqual(r.returncode,1);self.assertEqual(r.stderr.strip().splitlines(),['OUTPUT_BOUNDARY_REASON=credential-pattern','OUTPUT_BOUNDARY_BLOCKED'])
     def test_nested_archive_gate(self):
         with tempfile.TemporaryDirectory() as d:
             root=pathlib.Path(d);archive=root/'synthetic.zip'
@@ -55,6 +56,16 @@ class Boundaries(unittest.TestCase):
             self.assertEqual(run('output-boundary.py','tree',root).returncode,1)
             (root/'node_modules/dshark/private.js.map').unlink();(root/'Cookies').write_text('synthetic browser profile')
             self.assertEqual(run('output-boundary.py','tree',root).returncode,1)
+    def test_exact_upstream_file_exception(self):
+        import importlib.util
+        spec=importlib.util.spec_from_file_location('synthetic_gate',HERE/'output-boundary.py')
+        gate=importlib.util.module_from_spec(spec);spec.loader.exec_module(gate)
+        fixture=('gh'+'p_'+'a'*40).encode()
+        path='public-package/fixture.txt'; gate.PUBLIC_UPSTREAM={path:hashlib.sha256(fixture).hexdigest()}
+        gate.scan_stream(io.BytesIO(fixture),path)
+        with self.assertRaises(ValueError):gate.scan_stream(io.BytesIO(fixture+b' changed'),path)
+        with self.assertRaises(ValueError):gate.scan_stream(io.BytesIO(fixture),'private/fixture.txt')
+        with self.assertRaises(ValueError):gate.scan_stream(io.BytesIO(b'mutated CA fixture'),'certifi/cacert.pem')
     def test_lower_image_layer_gate(self):
         with tempfile.TemporaryDirectory() as d:
             p=pathlib.Path(d)/'image.tar'
