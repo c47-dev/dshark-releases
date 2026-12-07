@@ -11,6 +11,8 @@ PRIVATE_COMPONENTS = {'.git','.ssh','.codex','.claude','.dsh','.dshark','.dsh-ho
 PRIVATE_SUFFIXES = ('.pem','.p12','.pfx','.key','.sqlite','.sqlite3','.db','.env')
 # Exact public PyPI CA bundles. Each path and complete file hash is required.
 PUBLIC_CERTIFICATES = {
+    # Debian python3-certifi 2022.9.24-1, independently extracted from the official package.
+    'usr/lib/python3/dist-packages/certifi/cacert.pem': {'de5f02716b7fa8be36d37d2b1a2783dd22ee7c80855f46d8b4684397f11754f2'},
     'pip/_vendor/certifi/cacert.pem': {'bbc7e9c01d7551bb8a159b5dedd989b8ee3ce105aff522b68eb1b01bf854cab0', '94edeb66e91774fcae93a05650914e29096259a5c7e871a1f65d461ab5201b47', '2c11c3ce08ffc40d390319c72bc10d4f908e9c634494d65ed2cbc550731fd524'},
     'certifi/cacert.pem': {'bb92c6ac31c92f4f553bffd6bf093db02c858c23e111b0b4df9bafa3fdbe00d1'},
 }
