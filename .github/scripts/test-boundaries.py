@@ -56,6 +56,20 @@ class Boundaries(unittest.TestCase):
             self.assertEqual(run('output-boundary.py','tree',root).returncode,1)
             (root/'node_modules/dshark/private.js.map').unlink();(root/'Cookies').write_text('synthetic browser profile')
             self.assertEqual(run('output-boundary.py','tree',root).returncode,1)
+    def test_driver_matched_browser_fingerprint_is_path_and_digest_scoped(self):
+        import importlib.util
+        spec=importlib.util.spec_from_file_location('synthetic_browser_gate',HERE/'output-boundary.py')
+        gate=importlib.util.module_from_spec(spec);spec.loader.exec_module(gate)
+        fixture=('gh'+'p_'+'a'*40).encode(); extra=('gh'+'p_'+'b'*40).encode()
+        digest=hashlib.sha256(fixture).hexdigest(); fingerprints={digest}
+        strict='browser/chrome/win64-1.2.3.4/chrome-win64/chrome.dll'
+        signed='browser/chrome/mac_arm-1.2.3.4/framework'
+        gate.PUBLIC_DRIVER_BROWSER_FILES={strict:(digest,True,fingerprints),signed:(digest,False,fingerprints)}
+        gate.scan_stream(io.BytesIO(fixture),'resources/'+strict)
+        gate.scan_stream(io.BytesIO(fixture+b' changed signature'),'resources/'+signed)
+        for data,path in [(fixture+b' changed',strict),(fixture,'private/chrome.dll'),(fixture,signed.replace('1.2.3.4','1.2.3.5')),(fixture+b' '+extra,signed)]:
+            with self.assertRaises(ValueError):gate.scan_stream(io.BytesIO(data),path)
+
     def test_exact_upstream_file_exception(self):
         import importlib.util
         spec=importlib.util.spec_from_file_location('synthetic_gate',HERE/'output-boundary.py')
