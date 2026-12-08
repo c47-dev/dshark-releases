@@ -91,6 +91,14 @@ PUBLIC_BROWSER_HITS={
         'a6a72fb29e3985c65d8214b80df43fae091c38197a7abb2965f68a78e0f8894b'},
 }
 
+# Exact driver-matched Chrome for Testing 158.0.8127.88 upstream archive files.
+# Windows/Linux require complete file hash; the signed macOS framework uses exact public fingerprints at its exact versioned path.
+PUBLIC_DRIVER_BROWSER_FILES={
+    'browser/chrome/linux-158.0.8127.88/chrome-linux64/chrome': ('1ce7865c612bd8a55b4a07b2df89350e408d603a52763b5902b48143b8033903', True, {'1b3835891a6cecc54d6d28a1b3e1513cc001ad7bddbb1c1521c36f7763e1ffc5', '34d464f64a851dff50696150faadf8b8f09acc1699317da6a4985119be6d11dc', '98c0108cb5187b9e0d2fe2b058fff45e3af45ddfe72b3e6df59ab1fafa8bd722', '76d0a2783815b7cc504688d7507d922871d8bd77ed7fdaa9af78340b8549ecf1'}),
+    'browser/chrome/mac_arm-158.0.8127.88/chrome-mac-arm64/Google Chrome for Testing.app/Contents/Frameworks/Google Chrome for Testing Framework.framework/Versions/158.0.8127.88/Google Chrome for Testing Framework': ('bcd72e130baede29e66b60f6fcdad5b69aeafa8432ab410f61edb51b138acde1', False, {'1b3835891a6cecc54d6d28a1b3e1513cc001ad7bddbb1c1521c36f7763e1ffc5', '53fe277c7b4839401f5491687cdc9d02e79c3ef4f6b438c29f2f408739c65ed0', '76d0a2783815b7cc504688d7507d922871d8bd77ed7fdaa9af78340b8549ecf1', '3ad816e16b77c277be31ff3389409f80ba6ab4c2337e3a7021918fe952032e00'}),
+    'browser/chrome/win64-158.0.8127.88/chrome-win64/chrome.dll': ('45fd0b011490e9ee53e93ec3ff5185ca6e1d37c8272d5e37d76c1093ddcb7393', True, {'a6a72fb29e3985c65d8214b80df43fae091c38197a7abb2965f68a78e0f8894b', '1b3835891a6cecc54d6d28a1b3e1513cc001ad7bddbb1c1521c36f7763e1ffc5', '362c42863a1256dd85b7babbc7a1e18545c0e4bfe8033dd32280f5f6921fb1e1', '76d0a2783815b7cc504688d7507d922871d8bd77ed7fdaa9af78340b8549ecf1'}),
+}
+
 def scan_stream(f, name=''):
     tail=b''; matches=set(); digest=hashlib.sha256()
     while True:
@@ -107,7 +115,8 @@ def scan_stream(f, name=''):
     if certificates is not None and digest.hexdigest() not in certificates: fail('private-file-name')
     normalized=name.replace('\\','/')
     browser_hits = PUBLIC_BROWSER_HITS.get(pathlib.PurePosixPath(normalized).name,set()) if '/chromium-1255/' in '/'+normalized else set()
-    if matches and not (matches<=browser_hits) and not any((normalized==path or normalized.endswith('/'+path)) and digest.hexdigest() in ((values,) if isinstance(values,str) else values) for path,values in PUBLIC_UPSTREAM.items()):fail('credential-pattern')
+    driver_browser_hits = next((hits for path,(sha,strict,hits) in PUBLIC_DRIVER_BROWSER_FILES.items() if (normalized==path or normalized.endswith('/'+path)) and (not strict or digest.hexdigest()==sha)), set())
+    if matches and not (matches<=browser_hits or matches<=driver_browser_hits) and not any((normalized==path or normalized.endswith('/'+path)) and digest.hexdigest() in ((values,) if isinstance(values,str) else values) for path,values in PUBLIC_UPSTREAM.items()):fail('credential-pattern')
 
 def run(args,cwd=None):
     subprocess.run(args,cwd=cwd,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=600)
