@@ -27,38 +27,38 @@ runs:
           echo '::error::Private source admission missing'; exit 1
         fi
         [[ "$admitted" == "$REVISION" ]] || { echo '::error::Private source admission mismatch'; exit 1; }
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      with:
-        repository: c47-dev/dshark
-        ref: ${{ inputs.revision }}
-        token: ${{ steps.reader.outputs.token }}
-        path: source
-        persist-credentials: false
-        fetch-depth: 1
-        sparse-checkout-cone-mode: false
-        sparse-checkout: |
-          /.github/workflows/
-          /.gitignore
-          /.gitattributes
-          /.dockerignore
-          /AGENTS.md
-          /README.md
-          /start.ps1
-          /LICENSE
-          /NOTICE
-          /SECURITY_MODEL.md
-          /app/
-          /dshark/
-          /web/
-          /scripts/
-          /mobile/package.json
-          /mobile/package-lock.json
-          /mobile/app.json
-          /qa/package.json
-          /qa/package-lock.json
     - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
       with:
         node-version: 24.21.0
+    - name: Fetch only the admitted source revision
+      shell: bash
+      env:
+        GH_TOKEN: ${{ steps.reader.outputs.token }}
+        REVISION: ${{ inputs.revision }}
+        GIT_TERMINAL_PROMPT: '0'
+      run: |
+        set -euo pipefail
+        log="$RUNNER_TEMP/dshark-source-fetch.log"
+        packet="$RUNNER_TEMP/dshark-source-packet.log"
+        trap 'rm -f "$log" "$packet"' EXIT
+        trap 'echo "::error::Admitted sparse source fetch failed"' ERR
+        paths=$(node -e 'const paths = require("./.github/scripts/release-inputs.json"); if (!Array.isArray(paths) || !paths.length) process.exit(1); for (const path of paths) { if (!/^(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+$/.test(path) || path.split("/").some(part => part === "." || part === "..")) process.exit(1); console.log("/" + path) }')
+        mkdir source
+        auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\r\n')
+        (
+          git init -q source
+          git -C source remote add origin https://github.com/c47-dev/dshark.git
+          git -C source config remote.origin.promisor true
+          git -C source config remote.origin.partialclonefilter blob:none
+          printf '%s\n' "$paths" | git -C source sparse-checkout set --no-cone --stdin
+          export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=protocol.version GIT_CONFIG_VALUE_0=2
+          export GIT_CONFIG_KEY_1=http.https://github.com/.extraheader GIT_CONFIG_VALUE_1="Authorization: Basic $auth"
+          GIT_TRACE_PACKET="$packet" git -C source ls-remote --exit-code origin HEAD >/dev/null
+          grep -Eq '< fetch=([^[:space:]]+[[:space:]]+)*filter([[:space:]]|$)' "$packet"
+          git -C source fetch -q --depth=1 --filter=blob:none --no-tags origin "$REVISION"
+          ! grep -qi 'filtering not recognized' "$log" || exit 1
+          git -C source checkout -q --detach FETCH_HEAD
+        ) > "$log" 2>&1
     - name: Verify admitted input boundary and isolate build environment
       shell: bash
       env:

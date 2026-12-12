@@ -1,4 +1,4 @@
-import hashlib,json,pathlib,shutil,sys,os
+import hashlib,json,pathlib,re,shutil,sys,os
 
 def digest(p):
     with p.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
@@ -22,6 +22,11 @@ try:
     for group,names in groups.items():
         paths=list((root/group).iterdir())
         if {p.name for p in paths}!=names or any(not p.is_file() or p.is_symlink() for p in paths):fail()
+    sources = c['imageSources']
+    if set(sources) != {'amd64','arm64'} or sources['amd64'] == sources['arm64']: fail()
+    for arch, digest_ref in sources.items():
+        if not re.fullmatch(r'ghcr\.io/c47-dev/dshark@sha256:[a-f0-9]{64}', digest_ref): fail()
+        if (root/f'image-receipt-{arch}'/f'{arch}.txt').read_text().strip() != digest_ref: fail()
     package_files={}
     for d in root.iterdir():
         if d.name in {'candidate-record','image-receipt-amd64','image-receipt-arm64'}:continue

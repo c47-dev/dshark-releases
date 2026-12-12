@@ -1,5 +1,5 @@
 """Offline regression checks using synthetic fixtures only; no secret values or private source."""
-import hashlib,io,json,os,pathlib,subprocess,sys,tarfile,tempfile,unittest,zipfile
+import hashlib,io,json,os,pathlib,shutil,subprocess,sys,tarfile,tempfile,unittest,zipfile
 sys.dont_write_bytecode=True
 HERE=pathlib.Path(__file__).resolve().parent
 
@@ -11,7 +11,7 @@ class Boundaries(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             base=pathlib.Path(d); root=base/'source';root.mkdir();(root/'scripts').mkdir()
             (root/'scripts/release-inputs.json').write_bytes((HERE/'release-inputs.json').read_bytes())
-            (root/'README.md').write_text('synthetic')
+            (root/'NOTICE').write_text('synthetic')
             def git(*args):return subprocess.check_output(['git','-C',str(root),*args],stderr=subprocess.DEVNULL,text=True).strip()
             git('init','-q');git('add','.');git('-c','user.name=Synthetic','-c','user.email=fixture@example.com','commit','-qm','fixture')
             env={**os.environ,'REVISION':git('rev-parse','HEAD'),'RUNNER_TEMP':str(base),'GITHUB_ENV':str(base/'env')}
@@ -24,10 +24,11 @@ class Boundaries(unittest.TestCase):
             (root/'.env').unlink();env['OPENAI_API_KEY']='synthetic fixture'
             self.assertEqual(source().returncode,1)
             env.pop('OPENAI_API_KEY')
-            (root/'private-only.txt').write_text('synthetic excluded blob')
-            git('add','private-only.txt');git('-c','user.name=Synthetic','-c','user.email=fixture@example.com','commit','-qm','excluded fixture')
+            excluded = root/'web/migration-design.md'; excluded.parent.mkdir()
+            excluded.write_text('synthetic excluded blob')
+            git('add','web/migration-design.md');git('-c','user.name=Synthetic','-c','user.email=fixture@example.com','commit','-qm','excluded fixture')
             env['REVISION']=git('rev-parse','HEAD')
-            git('update-index','--skip-worktree','private-only.txt');(root/'private-only.txt').unlink()
+            git('update-index','--skip-worktree','web/migration-design.md');excluded.unlink()
             self.assertEqual(source().returncode,1)
     def test_file_gate(self):
         with tempfile.TemporaryDirectory() as d:
@@ -46,6 +47,21 @@ class Boundaries(unittest.TestCase):
             self.assertEqual(run('output-boundary.py','tree',root).returncode,0)
             with zipfile.ZipFile(archive,'w',compression=zipfile.ZIP_DEFLATED) as z:z.writestr('.env','synthetic fixture')
             self.assertEqual(run('output-boundary.py','tree',root).returncode,1)
+    @unittest.skipUnless(shutil.which('dpkg-deb'), 'requires dpkg-deb')
+    def test_deb_control_archive_is_inspected(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=pathlib.Path(d); package=root/'pkg'; control=package/'DEBIAN'
+            control.mkdir(parents=True)
+            (control/'control').write_text('Package: fixture\nVersion: 1\nArchitecture: all\nMaintainer: Fixture <fixture@example.invalid>\nDescription: Synthetic package\n')
+            postinst=control/'postinst'
+            archive=root/'fixture.deb'
+            def inspect(body):
+                postinst.write_text('#!/bin/sh\n# '+body+'\n')
+                postinst.chmod(0o755)
+                subprocess.run(['dpkg-deb','-Zxz','--build',str(package),str(archive)],check=True,capture_output=True)
+                return run('output-boundary.py','installer',root,archive)
+            self.assertEqual(inspect('synthetic fixture').returncode,0)
+            self.assertEqual(inspect('gh'+'p_'+'a'*40).returncode,1)
     def test_first_party_maps_and_profile_names(self):
         with tempfile.TemporaryDirectory() as d:
             root=pathlib.Path(d);vendor=root/'node_modules/dshark/node_modules/public-package';vendor.mkdir(parents=True)
@@ -106,13 +122,18 @@ class Boundaries(unittest.TestCase):
                     p=sub/name;p.write_text('synthetic '+name);add(p)
                     if group.startswith('installers'):add(p,'DSHark-'+suffix)
             for runner in ['windows-2025','macos-26','ubuntu-24.04']:(root/f'installers-{runner}'/'native-artifact.json').write_text('{}')
-            for arch in ['amd64','arm64']:(root/f'image-receipt-{arch}'/f'{arch}.txt').write_text(img)
+            image_sources={arch:'ghcr.io/c47-dev/dshark@sha256:'+digit*64 for arch,digit in [('amd64','a'),('arm64','b')]}
+            for arch,source in image_sources.items():(root/f'image-receipt-{arch}'/f'{arch}.txt').write_text(source+'\n')
             rec=root/'candidate-record'
             for name,text in [('dshark-release.json',json.dumps({'commit':rev,'image':img,'tag':'v'+version})),('SHA256SUMS.txt','synthetic sums'),('notes.md','synthetic notes')]:
                 p=rec/name;p.write_text(text);add(p)
-            (rec/'candidate.json').write_text(json.dumps({'schema':1,'version':version,'revision':rev,'sourceTree':tree,'workflow':workflow,'run':'123','image':img,'files':entries}))
+            (rec/'candidate.json').write_text(json.dumps({'schema':1,'version':version,'revision':rev,'sourceTree':tree,'workflow':workflow,'run':'123','image':img,'imageSources':image_sources,'files':entries}))
             env={**os.environ,'VERSION':version,'REVISION':rev,'BUILD_RUN_ID':'123','BUILD_WORKFLOW_REVISION':workflow,'SOURCE_TREE':tree}
             self.assertEqual(run('verify-promotion.py',root,pathlib.Path(d)/'verified',env=env).returncode,0)
+            amd=root/'image-receipt-amd64'/'amd64.txt'
+            amd.write_text(image_sources['arm64']+'\n')
+            self.assertEqual(run('verify-promotion.py',root,pathlib.Path(d)/'changed-receipt',env=env).returncode,1)
+            amd.write_text(image_sources['amd64']+'\n')
             (root/'installers-windows-2025'/f'DSHark-{version}-win-x64.exe').write_text('tampered')
             self.assertEqual(run('verify-promotion.py',root,pathlib.Path(d)/'blocked',env=env).returncode,1)
 if __name__=='__main__':unittest.main()

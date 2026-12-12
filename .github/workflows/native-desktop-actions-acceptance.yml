@@ -129,13 +129,34 @@ jobs:
           github-token: ${{ github.token }}
           name: installers-${{ matrix.runner }}
           path: installers
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          run-id: ${{ inputs.artifact_run_id }}
+          github-token: ${{ github.token }}
+          name: candidate-record
+          path: candidate-record
       - name: Verify installer provenance before installation
         env:
           REVISION: ${{ inputs.revision }}
+          BUILD_RUN_ID: ${{ inputs.artifact_run_id }}
+          BUILD_WORKFLOW_REVISION: ${{ inputs.build_workflow_revision }}
         run: |
           set -euo pipefail
           test "$(git -C artifact-source rev-parse HEAD)" = "$REVISION"
           node source/app/scripts/native-artifact-manifest.mjs verify installers "$REVISION" > "$RUNNER_TEMP/native-manifest.log" 2>&1 || { echo "::error::Native artifact verification failed"; exit 1; }
+          node --input-type=module <<'JS'
+          import { createHash } from 'node:crypto'
+          import { readFileSync, writeFileSync } from 'node:fs'
+          const bytes = readFileSync('candidate-record/candidate.json')
+          const candidate = JSON.parse(bytes)
+          const platform = JSON.parse(readFileSync('installers/native-artifact.json', 'utf8'))
+          if (candidate.revision !== platform.revision || candidate.version !== platform.version ||
+              candidate.run !== process.env.BUILD_RUN_ID || candidate.workflow !== process.env.BUILD_WORKFLOW_REVISION ||
+              !platform.files.every(file => candidate.files.some(asset => asset.name === file.name && asset.bytes === file.bytes && asset.sha256 === file.sha256))) {
+            throw Error('Installed-platform manifest differs from the release candidate')
+          }
+          writeFileSync('tested-candidate.sha256', createHash('sha256').update(bytes).digest('hex') + '\n')
+          JS
       - name: Prepare source QA dependencies
         run: |
           set -euo pipefail
@@ -164,12 +185,13 @@ jobs:
           node --input-type=module <<'JS'
           import { spawn, spawnSync } from 'node:child_process'
           import { createInterface } from 'node:readline'
-          import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, existsSync } from 'node:fs'
+          import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, existsSync, readFileSync } from 'node:fs'
           import { join, resolve } from 'node:path'
           const fixture = mkdtempSync(join(process.env.RUNNER_TEMP, 'dshark-install-'))
           const source = resolve('source/app')
           const artifacts = resolve('installers')
           const names = readdirSync(artifacts)
+          const { version } = JSON.parse(readFileSync(join(artifacts, 'native-artifact.json'), 'utf8'))
           const platform = process.platform
           if(process.env.QA_MODE==='installer'&&platform!=='win32')throw Error('Interactive installer QA is Windows-only')
           if (process.env.QA_RUNNER==='macos-26' && (platform!=='darwin'||process.arch!=='arm64')) throw Error('Expected Apple Silicon native runner')
@@ -192,7 +214,7 @@ jobs:
               const install=join(process.env.RUNNER_TEMP,'dshark-nsis-e2e-'+process.env.GITHUB_RUN_ID+'-'+process.env.GITHUB_RUN_ATTEMPT,'DSHark')
               const result=spawnSync(process.execPath,[join(source,'scripts/check-native-windows-installer.mjs'),staged,install],{env:process.env,encoding:'utf8',timeout:420000})
               for(const line of String(result.stdout||'').split(/\r?\n/)) { if(/^NATIVE_INSTALLER_PASS version=[0-9.]+ platform=win32 wizard=next-install-finish install=owned-temp runOnFinish=disabled$/.test(line))console.log(line); else if(/^NATIVE_INSTALLER_FAIL phase=[a-z-]+/.test(line))console.log(line.match(/^NATIVE_INSTALLER_FAIL phase=[a-z-]+/)[0]); else if(/^NATIVE_INSTALLER_ACTION phase=[a-z-]+ state=(?:english-controls|uncertain|observed)$/.test(line))console.log(line); }
-              if(result.status!==0||!String(result.stdout).includes('NATIVE_INSTALLER_PASS'))throw Error('English Windows installer wizard acceptance failed')
+              if(result.status!==0||!String(result.stdout).split(/\r?\n/).includes(`NATIVE_INSTALLER_PASS version=${version} platform=win32 wizard=next-install-finish install=owned-temp runOnFinish=disabled`))throw Error('English Windows installer wizard acceptance failed')
               process.exit(0)
             }
             const install=join(fixture,'installed')
@@ -261,9 +283,9 @@ jobs:
             const expectedStartup=platform==='linux'?'real':'normal-cold-optional'
             let passed=false
             const acceptLine=line=>{
-              const evidence=/^NATIVE_GUI_PASS platform=(linux|darwin|win32) version=0\.0\.10 composer=settings-help-about-return elements=([1-9][0-9]*) modelRequests=([0-9]+) startup=(real|normal-cold-optional)( browser=open-snapshot-click-snapshot fixtureReceipt=true)?$/.exec(line)
-              if(evidence&&evidence[1]===platform&&evidence[4]===expectedStartup&&
-                (browserMode?Number(evidence[3])>=4&&Boolean(evidence[5]):Number(evidence[3])===0&&!evidence[5])){console.log(line);passed=true}
+              const evidence=/^NATIVE_GUI_PASS platform=(linux|darwin|win32) version=([0-9]+\.[0-9]+\.[0-9]+) composer=settings-help-about-return elements=([1-9][0-9]*) modelRequests=([0-9]+) startup=(real|normal-cold-optional)( browser=open-snapshot-click-snapshot fixtureReceipt=true)?$/.exec(line)
+              if(evidence&&evidence[1]===platform&&evidence[2]===version&&evidence[5]===expectedStartup&&
+                (browserMode?Number(evidence[4])>=4&&Boolean(evidence[6]):Number(evidence[4])===0&&!evidence[6])){console.log(line);passed=true}
               else if(/^NATIVE_GUI_FAIL phase=[a-z-]+/.test(line))console.log(line.match(/^NATIVE_GUI_FAIL phase=[a-z-]+/)[0])
               else if(/^NATIVE_GUI_DIAGNOSTIC phase=browser-action requests=[0-9]+ open=[0-9]+ snapshot=[0-9]+ click=[0-9]+ reason=(?:none|NATIVE_BROWSER_QA_(?:BAD_TARGET|TOOL_MISSING|TOOL_FAILED|OPEN_FAILED|SNAPSHOT_FAILED|RECEIPT_MISSING|BUTTON_NOT_UNIQUE|CLICK_FAILED|UNEXPECTED_TOOL)) detail=(?:none|NATIVE_BROWSER_QA_ERROR_(?:SANDBOX|DISPLAY|PERMISSION|MISSING|PROFILE|TIMEOUT|CONNECTION|LIBRARY|OTHER))$/.test(line))console.log(line)
               else if(/^NATIVE_GUI_DIAGNOSTIC phase=provider-settings toolsMatches=[0-9]+ navMatches=[0-9]+ browserMatches=[0-9]+ computerMatches=[0-9]+$/.test(line))console.log(line)
@@ -279,3 +301,9 @@ jobs:
             if(status!==0||!passed)throw Error('Native installed GUI acceptance failed')
           }
           JS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: qa-receipt-${{ matrix.runner }}
+          path: tested-candidate.sha256
+          if-no-files-found: error
+          retention-days: 30

@@ -168,7 +168,7 @@ def installer(path, asar_module):
         root=pathlib.Path(dest)
         if path.suffix=='.zip': run(['ditto','-x','-k',str(path),dest])
         elif path.suffix=='.exe': run(['7z','x','-y','-o'+dest,str(path)])
-        elif path.suffix=='.deb': run(['dpkg-deb','-x',str(path),dest])
+        elif path.suffix=='.deb': run(['dpkg-deb','-R',str(path),dest])
         elif path.suffix=='.AppImage': run([str(path),'--appimage-extract'],cwd=dest)
         else: fail()
         if not any(root.iterdir()): fail()
