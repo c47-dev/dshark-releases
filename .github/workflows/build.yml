@@ -1,5 +1,5 @@
 name: Build and verify DSHark Beta
-run-name: DSHark candidate ${{ inputs.version }} ${{ inputs.revision }} ${{ inputs.candidate_ref || format('release/{0}', inputs.version) }}
+run-name: DSHark candidate ${{ inputs.version }} ${{ inputs.revision }} ${{ inputs.candidate_ref }}
 on:
   workflow_dispatch:
     inputs:
@@ -12,8 +12,8 @@ on:
         required: true
         type: string
       candidate_ref:
-        description: Optional immutable replacement or hotfix ref (release/VERSION-beta.N or release/VERSION-hotfix.N)
-        required: false
+        description: Immutable Beta or hotfix ref (release/VERSION-beta.N or release/VERSION-hotfix.N)
+        required: true
         type: string
 permissions: {}
 concurrency:
@@ -34,6 +34,10 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with: {persist-credentials: false}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: {node-version: 24.21.0}
+      - name: Verify synthetic release boundaries
+        run: python3 .github/scripts/test-boundaries.py
       - name: Check candidate inputs
         run: |
           [[ $VERSION =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ && $REVISION =~ ^[0-9a-f]{40}$ ]] || exit 1
@@ -190,6 +194,10 @@ jobs:
           for f in "${files[@]}"; do test -s "$f" || { echo "::error::Expected installer missing: $f"; exit 1; }; cp "$f" ../../../installers/; done
           for f in "${updates[@]}"; do test -s "$f"; cp "$f" ../../../update-metadata/; done
           node ../scripts/native-artifact-manifest.mjs write ../../../installers "$REVISION" > "$RUNNER_TEMP/native-artifact.log" 2>&1 || { echo "::error::Native artifact manifest rejected"; exit 1; }
+      - name: Exercise the update button in the built browser
+        if: runner.os == 'Linux'
+        working-directory: source/app
+        run: node scripts/check-update-button-ui.mjs > "$RUNNER_TEMP/update-button-ui.log" 2>&1 || { echo "::error::Update button UI test failed"; exit 1; }
       - name: Inspect actual installers including embedded application archives
         run: |
           set -euo pipefail

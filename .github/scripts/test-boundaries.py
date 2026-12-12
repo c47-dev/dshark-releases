@@ -3,6 +3,7 @@ import hashlib,io,json,os,pathlib,shutil,subprocess,sys,tarfile,tempfile,unittes
 from textwrap import dedent
 sys.dont_write_bytecode=True
 HERE=pathlib.Path(__file__).resolve().parent
+BASH=os.environ.get('TEST_BASH','bash')
 
 def run(script,*args,env=None):
     return subprocess.run([sys.executable,str(HERE/script),*map(str,args)],capture_output=True,text=True,env=env)
@@ -10,13 +11,13 @@ def run(script,*args,env=None):
 class Boundaries(unittest.TestCase):
     def test_release_refs(self):
         script=(HERE/'release-ref.sh').as_posix()
-        allowed=('', 'release/0.0.11', 'release/0.0.11-beta.2', 'release/0.0.11-hotfix.1')
-        denied=('release/0.0.11-beta.0', 'release/0.0.11-beta.extra.2', 'release/0.0.12-beta.2')
+        allowed=('release/0.0.11-beta.1', 'release/0.0.11-beta.2', 'release/0.0.11-hotfix.1')
+        denied=('', 'release/0.0.11', 'release/0.0.11-beta.0', 'release/0.0.11-beta.extra.2', 'release/0.0.12-beta.2')
         for ref in allowed+denied:
-            result=subprocess.run(['bash','-c','source "$1"; release_ref 0.0.11 "$2"','fixture',script,ref],
+            result=subprocess.run([BASH,'-c','source "$1"; release_ref 0.0.11 "$2"','fixture',script,ref],
                                   capture_output=True,text=True)
             if ref in allowed:
-                self.assertEqual((result.returncode,result.stdout.strip()),(0,ref or 'release/0.0.11'))
+                self.assertEqual((result.returncode,result.stdout.strip()),(0,ref))
             else:
                 self.assertEqual(result.returncode,1)
 
@@ -38,7 +39,7 @@ class Boundaries(unittest.TestCase):
                                       (freeze,verified+[{'name':'acceptance','conclusion':'skipped'}],1),
                                       ({**freeze,'conclusion':'failure'},verified,1),
                                       ({**freeze,'head_sha':'c'*40},verified,1)]:
-                result=subprocess.run(['bash','-c',gh+guard],cwd=root,env={**env,'FREEZE':json.dumps(run),
+                result=subprocess.run([BASH,'-c',gh+guard],cwd=root,env={**env,'FREEZE':json.dumps(run),
                                       'JOBS':json.dumps({'jobs':jobs})},capture_output=True,text=True)
                 self.assertEqual(int(result.returncode!=0),expected,result.stderr)
             self.assertEqual(dict(line.split('=',1) for line in envfile.read_text().splitlines()),
@@ -48,7 +49,7 @@ class Boundaries(unittest.TestCase):
             gh='gh() { case "$2" in --paginate) printf "%s" "$RELEASES";; */matching-refs/*) printf "%s" "$TAGS";; *) echo v0.0.10;; esac; }\n'
             for releases,tags,expected in [('[]','[]',0),('[{"tag_name":"v0.0.11"}]','[]',1),
                                           ('[]','[{"ref":"refs/tags/v0.0.11"}]',1)]:
-                result=subprocess.run(['bash','-c',gh+target],cwd=root,env={**env,'VERSION':'0.0.11',
+                result=subprocess.run([BASH,'-c',gh+target],cwd=root,env={**env,'VERSION':'0.0.11',
                                       'RELEASES':releases,'TAGS':tags},capture_output=True,text=True)
                 self.assertEqual(int(result.returncode!=0),expected,result.stderr)
         self.assertLess(workflow.index("assert assets[f.name]['digest']"),workflow.index('gh release edit "$tag" --draft=false --latest'))
