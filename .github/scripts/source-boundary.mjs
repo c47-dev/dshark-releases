@@ -48,6 +48,7 @@ try {
   const home = mkdtempSync(join(process.env.RUNNER_TEMP,'dshark-clean-'))
   const env = { HOME:home, USERPROFILE:home, APPDATA:join(home,'appdata'), LOCALAPPDATA:join(home,'localappdata'), XDG_CONFIG_HOME:join(home,'config'), XDG_CACHE_HOME:join(home,'cache'), CODEX_HOME:join(home,'codex'), DSH_HOME:join(home,'dsh'), npm_config_userconfig:join(home,'npmrc'), npm_config_cache:join(home,'npm-cache') }
   for (const [key, value] of Object.entries(env)) if (key !== 'npm_config_userconfig') mkdirSync(value,{recursive:true})
-  appendFileSync(process.env.GITHUB_ENV,Object.entries(env).map(([key,value])=>`${key}=${value}\n`).join(''))
+  // Git status can consult an excluded .gitignore in the sparse index.
+  appendFileSync(process.env.GITHUB_ENV,'GIT_NO_LAZY_FETCH=1\n'+Object.entries(env).map(([key,value])=>`${key}=${value}\n`).join(''))
   console.log('SOURCE_BOUNDARY_PASS')
 } catch { console.error('SOURCE_BOUNDARY_BLOCKED'); process.exitCode=1 }

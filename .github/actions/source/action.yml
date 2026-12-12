@@ -36,6 +36,7 @@ runs:
         GH_TOKEN: ${{ steps.reader.outputs.token }}
         REVISION: ${{ inputs.revision }}
         GIT_TERMINAL_PROMPT: '0'
+        GIT_NO_LAZY_FETCH: '0'
       run: |
         set -euo pipefail
         log="$RUNNER_TEMP/dshark-source-fetch.log"

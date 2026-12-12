@@ -19,6 +19,7 @@ class Boundaries(unittest.TestCase):
                 if name.endswith(('_API_KEY','_TOKEN','_ACCESS_TOKEN','_REFRESH_TOKEN','_CLIENT_SECRET','_PASSWORD')):env.pop(name)
             def source():return subprocess.run(['node',str(HERE/'source-boundary.mjs'),str(root)],env=env,capture_output=True,text=True)
             self.assertEqual(source().returncode,0)
+            self.assertIn('GIT_NO_LAZY_FETCH=1',(base/'env').read_text().splitlines())
             (root/'.env').write_text('synthetic')
             self.assertEqual(source().returncode,1)
             (root/'.env').unlink();env['OPENAI_API_KEY']='synthetic fixture'

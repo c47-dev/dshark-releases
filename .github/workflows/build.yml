@@ -105,7 +105,9 @@ jobs:
         run: |
           test "$(node -p "require('./app/package.json').version")" = "$VERSION"
           npm --prefix app ci --no-audit --no-fund > "$RUNNER_TEMP/dependencies.log" 2>&1
+          echo "Completed image dependencies"
           node app/scripts/prepare-release-image.mjs "$RUNNER_TEMP/distribution" > "$RUNNER_TEMP/context.log" 2>&1
+          echo "Completed image context"
           docker buildx build --platform "linux/$ARCH" --build-arg "DSHARK_SOURCE_COMMIT=$REVISION" --build-arg "DSHARK_PRODUCT_VERSION=$VERSION" --build-arg DSHARK_UID=1000 --build-arg DSHARK_GID=1000 --tag "$IMAGE:build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$ARCH" --provenance=false --load "$RUNNER_TEMP/distribution" > "$RUNNER_TEMP/image.log" 2>&1
       - name: Inspect all image layers before registry upload
         env:
@@ -193,7 +195,7 @@ jobs:
             if "$@" >"$log" 2>&1; then
               echo "Completed $stage"
             else
-              if [[ $stage == app-tests || $stage == web-tests ]]; then
+              if [[ $stage == *-tests ]]; then
                 node --input-type=module - "$log" <<'JS'
           import { readFileSync } from 'node:fs'
           import { createHash } from 'node:crypto'
