@@ -1,21 +1,29 @@
 name: Installed candidate acceptance
 on:
+  workflow_dispatch:
+    inputs:
+      version: {type: string, required: true}
+      revision: {type: string, required: true}
+      build_run_id: {type: string, required: true}
+      fixture_revision: {type: string, required: true}
   workflow_call:
     inputs:
       version: {type: string, required: true}
       revision: {type: string, required: true}
     secrets:
-      source-app-key: {required: true}
+      SOURCE_APP_PRIVATE_KEY: {required: true}
 permissions:
   contents: read
+  actions: read
 jobs:
   installed:
+    if: inputs.build_run_id == '' || github.ref == 'refs/heads/main'
     name: Installed (${{ matrix.runner }}, ${{ matrix.mode }})
     strategy:
       fail-fast: false
       matrix:
-        runner: [windows-2025, macos-26, ubuntu-24.04]
-        mode: ${{ inputs.version == '0.0.11' && fromJSON('["gui","browser","computer","installer","upgrade"]') || fromJSON('["gui","browser","computer","installer"]') }}
+        runner: ${{ inputs.build_run_id != '' && fromJSON('["windows-2025"]') || fromJSON('["windows-2025","macos-26","ubuntu-24.04"]') }}
+        mode: ${{ inputs.build_run_id != '' && fromJSON('["upgrade"]') || inputs.version == '0.0.11' && fromJSON('["gui","browser","computer","installer","upgrade"]') || fromJSON('["gui","browser","computer","installer"]') }}
         exclude:
           - {runner: macos-26, mode: computer}
           - {runner: macos-26, mode: installer}
@@ -29,22 +37,44 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with: {persist-credentials: false}
+      - name: Require a completed admitted build for a Windows replay
+        if: inputs.build_run_id != ''
+        env:
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+          VERSION: ${{ inputs.version }}
+          REVISION: ${{ inputs.revision }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ $BUILD_RUN_ID =~ ^[0-9]+$ && $VERSION == 0.0.11 && $REVISION =~ ^[a-f0-9]{40}$ ]]
+          workflow=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID" |
+            jq -er 'select(.head_branch=="main" and .event=="workflow_dispatch" and .path==".github/workflows/build.yml" and .status=="completed") | .head_sha')
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID/jobs?per_page=100" |
+            jq -e '([.jobs[]|select(.name=="candidate" and .conclusion=="success")]|length)==1' >/dev/null
+          [[ $workflow =~ ^[a-f0-9]{40}$ ]]
+          echo "VERIFIED_BUILD_WORKFLOW=$workflow" >> "$GITHUB_ENV"
       - uses: ./.github/actions/source
         with:
           app-id: ${{ vars.SOURCE_APP_ID }}
-          private-key: ${{ secrets.source-app-key }}
-          revision: ${{ inputs.revision }}
+          private-key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+          revision: ${{ inputs.fixture_revision || inputs.revision }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: installers-${{ matrix.runner }}
           path: installers
+          run-id: ${{ inputs.build_run_id || github.run_id }}
+          github-token: ${{ inputs.build_run_id && github.token || '' }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: candidate-record
           path: candidate-record
+          run-id: ${{ inputs.build_run_id || github.run_id }}
+          github-token: ${{ inputs.build_run_id && github.token || '' }}
       - name: Verify installer provenance before installation
         env:
           REVISION: ${{ inputs.revision }}
+          EXPECTED_RUN: ${{ inputs.build_run_id || github.run_id }}
+          EXPECTED_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           node source/app/scripts/native-artifact-manifest.mjs verify installers "$REVISION" > "$RUNNER_TEMP/native-manifest.log" 2>&1 || { echo "::error::Native artifact verification failed"; exit 1; }
@@ -54,7 +84,8 @@ jobs:
           const candidate = JSON.parse(bytes)
           const platform = JSON.parse(readFileSync('installers/native-artifact.json', 'utf8'))
           if (candidate.revision !== platform.revision || candidate.version !== platform.version ||
-              candidate.run !== process.env.GITHUB_RUN_ID || candidate.workflow !== process.env.GITHUB_SHA ||
+              candidate.run !== process.env.EXPECTED_RUN || candidate.version !== process.env.EXPECTED_VERSION ||
+              candidate.workflow !== (process.env.VERIFIED_BUILD_WORKFLOW ?? process.env.GITHUB_SHA) ||
               !platform.files.every(file => candidate.files.some(asset => asset.name === file.name && asset.bytes === file.bytes && asset.sha256 === file.sha256))) {
             throw Error('Installed-platform manifest differs from the release candidate')
           }
@@ -83,7 +114,7 @@ jobs:
           printf '%s  %s\n' "$digest" "$baseline" | sha256sum -c -
           log="$RUNNER_TEMP/profile-upgrade.log"
           node source/app/test/native-profile-upgrade.mjs --installers "$baseline" "$candidate" > "$log" 2>&1 || {
-            tr -d '\r' < "$log" | grep -E '^PROFILE_QA_(INSTALL|START) phase=(baseline|candidate|permission|rollback)$|^PROFILE_QA_WINDOWS_CHILD (old-uninstaller|setup|powershell|dshark)$|^PASS (baseline|candidate|permission|rollback): original (Word, Excel and PowerPoint bytes and PDF previews|attachment reference and full document contents)$' || true
+            tr -d '\r' < "$log" | grep -E '^PROFILE_QA_(INSTALL|START) phase=(baseline|candidate|permission|rollback)$|^PROFILE_QA_WINDOWS_CHILD (old-uninstaller|setup|powershell|dshark)$|^PROFILE_QA_WINDOWS_DIALOG (uninstall-failed|app-running|browser-setup|present)$|^PASS (baseline|candidate|permission|rollback): original (Word, Excel and PowerPoint bytes and PDF previews|attachment reference and full document contents)$' || true
             for code in ETIMEDOUT ENOENT EACCES EPERM ERR_ASSERTION ERR_MODULE_NOT_FOUND ENOSPC; do
               if grep -qw "$code" "$log"; then echo "PROFILE_QA_ERROR $code"; fi
             done
