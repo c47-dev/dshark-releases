@@ -288,13 +288,13 @@ jobs:
           retention-days: 30
   acceptance:
     needs: candidate
-    permissions: {contents: read}
+    permissions: {contents: read, actions: read}
     uses: ./.github/workflows/native-desktop-actions-acceptance.yml
     with:
       version: ${{ inputs.version }}
       revision: ${{ inputs.revision }}
     secrets:
-      source-app-key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+      SOURCE_APP_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
   verified:
     needs: [candidate, acceptance]
     permissions: {}
