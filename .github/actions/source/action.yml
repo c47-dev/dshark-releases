@@ -39,7 +39,8 @@ runs:
       run: |
         set -euo pipefail
         log="$RUNNER_TEMP/dshark-source-fetch.log"
-        trap 'rm -f "$log"' EXIT
+        packet="$RUNNER_TEMP/dshark-source-packet.log"
+        trap 'rm -f "$log" "$packet"' EXIT
         trap 'echo "::error::Admitted sparse source fetch failed"' ERR
         paths=$(node -e 'const paths = require("./.github/scripts/release-inputs.json"); if (!Array.isArray(paths) || !paths.length) process.exit(1); for (const path of paths) { if (!/^(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+$/.test(path) || path.split("/").some(part => part === "." || part === "..")) process.exit(1); console.log("/" + path) }')
         mkdir source
@@ -50,12 +51,13 @@ runs:
           git -C source config remote.origin.promisor true
           git -C source config remote.origin.partialclonefilter blob:none
           printf '%s\n' "$paths" | git -C source sparse-checkout set --no-cone --stdin
-          GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=protocol.version GIT_CONFIG_VALUE_0=2 \
-            GIT_CONFIG_KEY_1=http.https://github.com/.extraheader GIT_CONFIG_VALUE_1="Authorization: Basic $auth" \
-            git -C source fetch -q --depth=1 --filter=blob:none --no-tags origin "$REVISION"
+          export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=protocol.version GIT_CONFIG_VALUE_0=2
+          export GIT_CONFIG_KEY_1=http.https://github.com/.extraheader GIT_CONFIG_VALUE_1="Authorization: Basic $auth"
+          GIT_TRACE_PACKET="$packet" git -C source ls-remote --exit-code origin HEAD >/dev/null
+          grep -Eq '< fetch=([^[:space:]]+[[:space:]]+)*filter([[:space:]]|$)' "$packet"
+          git -C source fetch -q --depth=1 --filter=blob:none --no-tags origin "$REVISION"
           ! grep -qi 'filtering not recognized' "$log" || exit 1
-          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="Authorization: Basic $auth" \
-            git -C source checkout -q --detach FETCH_HEAD
+          git -C source checkout -q --detach FETCH_HEAD
         ) > "$log" 2>&1
     - name: Verify admitted input boundary and isolate build environment
       shell: bash
