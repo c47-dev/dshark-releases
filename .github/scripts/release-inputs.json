@@ -1,5 +1,5 @@
 [
-  "README.md", ".dockerignore",
+  "README.md", "RELEASE_NOTES.md", ".dockerignore",
   ".gitattributes", ".gitignore",
   "LICENSE", "NOTICE",
   "app/.npmrc", "app/assets",

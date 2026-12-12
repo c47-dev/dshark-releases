@@ -65,6 +65,15 @@ jobs:
           fi
           test "$(gh api "repos/c47-dev/dshark/git/ref/heads/$branch" --jq .object.sha 2>/dev/null)" = "$REVISION"
           test "$(gh api "repos/c47-dev/dshark/git/ref/tags/ci-admitted/$REVISION" --jq 'select(.object.type == "commit") | .object.sha' 2>/dev/null)" = "$REVISION"
+      - uses: ./.github/actions/source
+        with:
+          app-id: ${{ vars.SOURCE_APP_ID }}
+          private-key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+          revision: ${{ inputs.revision }}
+      - name: Require versioned product release notes
+        run: |
+          node source/app/scripts/release-notes.mjs --check-notes "$VERSION" source/RELEASE_NOTES.md > "$RUNNER_TEMP/release-notes-preflight.log" 2>&1 ||
+            { echo "::error::Candidate requires versioned English product release notes"; exit 1; }
   image:
     needs: preflight
     permissions: {contents: read, packages: write}
@@ -275,7 +284,7 @@ jobs:
         run: |
           set -euo pipefail
           node .github/scripts/collect-candidate.mjs candidate-inputs installers
-          node source/app/scripts/release-notes.mjs "$VERSION" installers metadata > notes.md 2> "$RUNNER_TEMP/release-notes.log" || { echo "::error::Release metadata rejected"; exit 1; }
+          node source/app/scripts/release-notes.mjs "$VERSION" installers metadata source/RELEASE_NOTES.md > notes.md 2> "$RUNNER_TEMP/release-notes.log" || { echo "::error::Release metadata rejected"; exit 1; }
           node .github/scripts/candidate-receipt.mjs installers metadata notes.md candidate-inputs
           mkdir candidate-record
           cp metadata/dshark-release.json metadata/SHA256SUMS.txt notes.md candidate.json candidate-record/
