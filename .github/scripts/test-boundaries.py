@@ -54,6 +54,29 @@ class Boundaries(unittest.TestCase):
                 self.assertEqual(int(result.returncode!=0),expected,result.stderr)
         self.assertLess(workflow.index("assert assets[f.name]['digest']"),workflow.index('gh release edit "$tag" --draft=false --latest'))
 
+    def test_desktop_collects_only_available_platform_assets(self):
+        workflow=(HERE.parent/'workflows'/'build.yml').read_text()
+        collect=dedent('          mkdir -p ../../installers'+workflow.split('          mkdir -p ../../installers',1)[1]
+                       .split('          node ../scripts/native-artifact-manifest.mjs',1)[0])
+        for os_name,runner,packages,metadata in [
+            ('macOS','macos-26',['mac-arm64.zip'],[]),
+            ('Windows','windows-2025',['win-x64.exe'],['DSHark-0.0.11-win-x64.exe.blockmap','latest.yml']),
+            ('Linux','ubuntu-24.04',['linux-x86_64.AppImage','linux-amd64.deb'],['latest-linux.yml']),
+        ]:
+            with self.subTest(runner=runner), tempfile.TemporaryDirectory() as d:
+                root=pathlib.Path(d)
+                app=root/'source'/'app'
+                packaged=app/'dist-pack'
+                packaged.mkdir(parents=True)
+                expected=[f'DSHark-0.0.11-{suffix}' for suffix in packages]
+                for file in expected+metadata:
+                    (packaged/file).write_text('synthetic')
+                result=subprocess.run([BASH,'-uc',collect],cwd=app,text=True,capture_output=True,
+                                      env={**os.environ,'RUNNER_OS':os_name,'RUNNER_LABEL':runner,'VERSION':'0.0.11'})
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual(sorted(x.name for x in (root/'installers').iterdir()),sorted(expected))
+                self.assertEqual(sorted(x.name for x in (root/'update-metadata').iterdir()),sorted(metadata))
+
     def test_source_gate(self):
         with tempfile.TemporaryDirectory() as d:
             base=pathlib.Path(d); root=base/'source';root.mkdir();(root/'scripts').mkdir()

@@ -206,11 +206,13 @@ jobs:
           cd dist-pack
           case "$RUNNER_LABEL" in
             windows-*) files=("DSHark-$VERSION-win-x64.exe"); updates=("DSHark-$VERSION-win-x64.exe.blockmap" latest.yml);;
-            macos-*) files=("DSHark-$VERSION-mac-arm64.zip"); updates=();;
+            macos-*) files=("DSHark-$VERSION-mac-arm64.zip");;
             ubuntu-*) files=("DSHark-$VERSION-linux-x86_64.AppImage" "DSHark-$VERSION-linux-amd64.deb"); updates=(latest-linux.yml);;
           esac
           for f in "${files[@]}"; do test -s "$f" || { echo "::error::Expected installer missing: $f"; exit 1; }; cp "$f" ../../../installers/; done
-          for f in "${updates[@]}"; do test -s "$f"; cp "$f" ../../../update-metadata/; done
+          if [[ $RUNNER_OS != macOS ]]; then
+            for f in "${updates[@]}"; do test -s "$f"; cp "$f" ../../../update-metadata/; done
+          fi
           node ../scripts/native-artifact-manifest.mjs write ../../../installers "$REVISION" > "$RUNNER_TEMP/native-artifact.log" 2>&1 || { echo "::error::Native artifact manifest rejected"; exit 1; }
       - name: Exercise the update button in the built browser
         if: runner.os == 'Linux'
