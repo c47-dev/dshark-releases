@@ -61,12 +61,14 @@ PUBLIC_UPSTREAM = {
     'yt_dlp/extractor/shahid.py': 'f82c1f065f6aa3dd5ce8ee3491d4c49f245d1e7ba921b8cc0cc9c8658a634fbd',
     'yt_dlp/extractor/stacommu.py': 'e8defd529946c9dc13804cec33b42e58f52feaf8b33c9cf2f0662fddf2706a5b',
     'yt_dlp/extractor/wrestleuniverse.py': '1b1377fa93c211f4a9a32871a0047827ca6fb787e20fd63f06043e72a1e26f8c',
-    # Official npm Codex 0.174.0 platform tarballs, Qwen 0.29.4, AWS nested-clients 3.997.54.
+    # Official npm Codex 0.174.0, Qwen 0.29.4, and AWS nested-clients 3.997.54/3.998.6 documentation.
     'node_modules/@openai/codex-linux-arm64/vendor/aarch64-unknown-linux-musl/bin/codex': '33a9518a5c8a23bb9e6706f57dae81db0dd48c2f7defd024edb3e060411806f7',
     'node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex': '3ad531ae35b6619a9a6545d8d337aefb6efe9a63c7595da813a2c1e837944c1f',
     'node_modules/@qwen-code/qwen-code/bundled/qc-helper/docs/configuration/model-providers.md': '863449bbaa29ec6067256af8231a6811dbc2638f59d993b67863e983c430d1b7',
-    'node_modules/@aws-sdk/nested-clients/dist-types/submodules/sts/commands/AssumeRoleCommand.d.ts': 'd6b5f96e31cdfcf6955ca63778db40cbf392b87934b6c0db399b5b71206ff609',
-    'node_modules/@aws-sdk/nested-clients/dist-types/submodules/sts/commands/AssumeRoleWithWebIdentityCommand.d.ts': '93271217ff1125ad4250d78a14941f3cc59aa477eb10207bc72c709e82790bbe',
+    'node_modules/@aws-sdk/nested-clients/dist-types/submodules/sts/commands/AssumeRoleCommand.d.ts': (
+        'd6b5f96e31cdfcf6955ca63778db40cbf392b87934b6c0db399b5b71206ff609', '3d7ab66995737862524d4d9d43da48e60a915fc673042f644dc24db5b0cd03fe'),
+    'node_modules/@aws-sdk/nested-clients/dist-types/submodules/sts/commands/AssumeRoleWithWebIdentityCommand.d.ts': (
+        '93271217ff1125ad4250d78a14941f3cc59aa477eb10207bc72c709e82790bbe', 'fcd637ca89b240cc3a7271fcffdbf58c33c87489d92348135d8147649f3bc0b7'),
     # Official Devin 3000.13.4 public archives, both lockfile SHA256 verified.
     'opt/dshark/native-clis/devin/bin/devin': ('9846ceaa4da6c9f9db708a17f1ba2165cdc3c171356de4e01452c45aa9ea91df', '49a17f93c9cbc14ae0dcfdecdd825f6d85b2d832d5f62bbbf4d9bf94bb00f8a8'),
 }
