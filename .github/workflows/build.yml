@@ -184,7 +184,7 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then
             npm --prefix dshark run harness > "$RUNNER_TEMP/harness.log" 2>&1 ||
               { echo "::error::Windows test dependencies failed"; exit 1; }
-            (cd dshark && node ../scripts/run-with-temp.mjs node --import ./test/harness-resolve.mjs --test --test-timeout=120000 test/github-workspaces.test.js test/roster.test.js) > "$RUNNER_TEMP/windows-source-tests.log" 2>&1 ||
+            (cd dshark && env -u DSHARK_RELEASE_BUILD -u DSHARK_BASE_URL node ../scripts/run-with-temp.mjs node --import ./test/harness-resolve.mjs --test --test-timeout=120000 test/github-workspaces.test.js test/roster.test.js) > "$RUNNER_TEMP/windows-source-tests.log" 2>&1 ||
               { echo "::error::Windows Project, checkout or first-turn source tests failed"; exit 1; }
           fi
           cd app
