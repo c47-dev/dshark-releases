@@ -182,10 +182,22 @@ jobs:
           npm --prefix app ci --no-audit --no-fund > "$RUNNER_TEMP/deps-app.log" 2>&1 ||
             { echo "::error::Desktop dependencies failed"; exit 1; }
           if [[ "$RUNNER_OS" == Windows ]]; then
-            npm --prefix dshark run harness > "$RUNNER_TEMP/harness.log" 2>&1 ||
-              { echo "::error::Windows test dependencies failed"; exit 1; }
-            (cd dshark && env -u DSHARK_RELEASE_BUILD -u DSHARK_BASE_URL node ../scripts/run-with-temp.mjs node --import ./test/harness-resolve.mjs --test --test-timeout=120000 test/github-workspaces.test.js test/roster.test.js) > "$RUNNER_TEMP/windows-source-tests.log" 2>&1 ||
-              { echo "::error::Windows Project, checkout or first-turn source tests failed"; exit 1; }
+            export DSH_HARNESS="$GITHUB_WORKSPACE/source/app"
+            status=0
+            (cd dshark && env -u DSHARK_RELEASE_BUILD -u DSHARK_BASE_URL node ../scripts/run-with-temp.mjs node --import ./test/harness-resolve.mjs --test --test-timeout=120000 test/github-workspaces.test.js test/roster.test.js) > "$RUNNER_TEMP/windows-source-tests.log" 2>&1 || status=$?
+            node --input-type=module - "$RUNNER_TEMP/windows-source-tests.log" "$status" <<'JS'
+          import { readFileSync } from 'node:fs'
+          import { createHash } from 'node:crypto'
+          const lines = readFileSync(process.argv[2], 'utf8').split(/\r?\n/)
+          for (const line of lines) {
+            if (/^ℹ (tests|pass|fail|cancelled|skipped) \d+$/.test(line)) console.log(line)
+            const failed = /^✖ (.+?) \([\d.]+ms\)$/.exec(line)
+            if (failed) console.log('failed test fingerprint: ' + createHash('sha256').update(failed[1]).digest('hex'))
+          }
+          if (process.argv[3] !== '0' || !lines.includes('ℹ skipped 0') || !lines.some(line => line.startsWith('✔ one original workspace has two simultaneous repo links'))) {
+            throw new Error('Windows source regressions did not all pass')
+          }
+          JS
           fi
           cd app
           npm run dist -- -c.publish.provider=generic -c.publish.url=https://github.com/c47-dev/dshark-releases/releases/latest/download > "$RUNNER_TEMP/desktop-build.log" 2>&1 ||
