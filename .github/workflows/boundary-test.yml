@@ -20,4 +20,8 @@ jobs:
       - name: Synthetic boundaries only (no private source or credentials)
         shell: bash
         run: |
-          if [[ "$RUNNER_OS" == Windows ]]; then python .github/scripts/test-boundaries.py; else python3 .github/scripts/test-boundaries.py; fi
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            TEST_BASH="$(cygpath -w "$BASH")" python .github/scripts/test-boundaries.py
+          else
+            python3 .github/scripts/test-boundaries.py
+          fi

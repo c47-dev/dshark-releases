@@ -15,7 +15,7 @@ runs:
         owner: c47-dev
         repositories: dshark
         permission-contents: read
-    - name: Require privately admitted exact revision
+    - name: Require DEV-verified and admitted source
       shell: bash
       env:
         GH_TOKEN: ${{ steps.reader.outputs.token }}
@@ -24,7 +24,7 @@ runs:
         set -euo pipefail
         [[ "$GITHUB_REF" == refs/heads/main && "$REVISION" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::Invalid source admission request'; exit 1; }
         if ! admitted=$(gh api "repos/c47-dev/dshark/git/ref/tags/ci-admitted/$REVISION" --jq 'select(.object.type == "commit") | .object.sha' 2>/dev/null); then
-          echo '::error::Private source admission missing'; exit 1
+          echo '::error::Private DEV and admission receipt missing'; exit 1
         fi
         [[ "$admitted" == "$REVISION" ]] || { echo '::error::Private source admission mismatch'; exit 1; }
     - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020

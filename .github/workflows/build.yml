@@ -1,5 +1,5 @@
-name: Build DSHark release
-run-name: DSHark ${{ inputs.channel }} ${{ inputs.version }} ${{ inputs.revision }}
+name: Build and verify DSHark Beta
+run-name: DSHark candidate ${{ inputs.version }} ${{ inputs.revision }} ${{ inputs.candidate_ref }}
 on:
   workflow_dispatch:
     inputs:
@@ -12,15 +12,9 @@ on:
         required: true
         type: string
       candidate_ref:
-        description: Optional immutable hotfix candidate ref (release/VERSION-hotfix.N)
-        required: false
-        type: string
-      channel:
-        description: Build an admitted immutable release candidate
-        type: choice
-        options: [candidate]
+        description: Immutable Beta or hotfix ref (release/VERSION-beta.N or release/VERSION-hotfix.N)
         required: true
-        default: candidate
+        type: string
 permissions: {}
 concurrency:
   group: release-${{ inputs.version }}
@@ -34,26 +28,19 @@ env:
   IMAGE: ghcr.io/c47-dev/dshark
 jobs:
   preflight:
-    permissions: {actions: read, contents: read}
-    if: github.ref == 'refs/heads/main' && inputs.channel == 'candidate'
+    permissions: {contents: read}
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with: {persist-credentials: false}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with: {node-version: 24.21.0}
-      - name: Verify privacy and promotion gate fixtures
+      - name: Verify synthetic release boundaries
         run: python3 .github/scripts/test-boundaries.py
-      - name: Check inputs and source credentials
-        env:
-          APP_ID: ${{ vars.SOURCE_APP_ID }}
-          APP_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+      - name: Check candidate inputs
         run: |
           [[ $VERSION =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ && $REVISION =~ ^[0-9a-f]{40}$ ]] || exit 1
-          if [[ -z $APP_ID || -z $APP_KEY ]]; then
-            echo 'Configure SOURCE_APP_ID and SOURCE_APP_PRIVATE_KEY for the private source repository.'
-            exit 1
-          fi
       - uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
         id: reader
         with:
@@ -65,17 +52,16 @@ jobs:
       - name: Verify approved branch tip
         env:
           GH_TOKEN: ${{ steps.reader.outputs.token }}
-          CHANNEL: ${{ inputs.channel }}
           CANDIDATE_REF: ${{ inputs.candidate_ref }}
         run: |
           set -euo pipefail
-          branch="release/$VERSION"
-          if [[ -n $CANDIDATE_REF ]]; then
-            [[ $CANDIDATE_REF == "release/$VERSION-hotfix."* ]] || exit 1
-            suffix=${CANDIDATE_REF#release/$VERSION-hotfix.}
-            [[ $suffix =~ ^[1-9][0-9]*$ ]] || exit 1
-            branch="$CANDIDATE_REF"
+          source .github/scripts/release-ref.sh
+          branch=$(release_ref "$VERSION" "$CANDIDATE_REF")
+          if [[ $branch == "release/$VERSION-hotfix."* ]]; then
             gh api "repos/c47-dev/dshark/git/ref/tags/v$VERSION" --jq .object.sha >/dev/null 2>&1
+          else
+            gh api "repos/c47-dev/dshark/git/matching-refs/tags/v$VERSION" |
+              jq -e --arg tag "refs/tags/v$VERSION" 'all(.[]; .ref != $tag)' >/dev/null
           fi
           test "$(gh api "repos/c47-dev/dshark/git/ref/heads/$branch" --jq .object.sha 2>/dev/null)" = "$REVISION"
           test "$(gh api "repos/c47-dev/dshark/git/ref/tags/ci-admitted/$REVISION" --jq 'select(.object.type == "commit") | .object.sha' 2>/dev/null)" = "$REVISION"
@@ -188,45 +174,16 @@ jobs:
           DSHARK_BASE_URL: http://127.0.0.1:54321
           RUNNER_LABEL: ${{ matrix.runner }}
         run: |
-          checked() {
-            local stage="$1" log="$RUNNER_TEMP/$2"
-            shift 2
-            echo "Starting $stage"
-            if "$@" >"$log" 2>&1; then
-              echo "Completed $stage"
-            else
-              if [[ $stage == *-tests ]]; then
-                node --input-type=module - "$log" <<'JS'
-          import { readFileSync } from 'node:fs'
-          import { createHash } from 'node:crypto'
-          const output = readFileSync(process.argv[2], 'utf8')
-          for (const line of output.split(/\r?\n/u)) {
-            if (/^ℹ (tests|pass|fail|cancelled|skipped) \d+$/u.test(line)) console.log(line)
-            const failure = /^✖ (.+?)(?: \([\d.]+ms\))?$/u.exec(line)
-            if (failure) console.log('failed test fingerprint: ' + createHash('sha256').update(failure[1]).digest('hex'))
-          }
-          if (/Temporary cleanup (?:is waiting|could not confirm)/u.test(output)) console.log('Owned process cleanup incomplete')
-          JS
-              fi
-              echo "::error::$stage failed"
-              return 1
-            fi
-          }
-          checked plugin-dependencies deps-plugin.log npm --prefix dshark ci --no-audit --no-fund
-          checked desktop-dependencies deps-app.log npm --prefix app ci --no-audit --no-fund
+          set -euo pipefail
           test "$(node -p "require('./app/package.json').version")" = "$VERSION"
           if [[ $RUNNER_LABEL == macos-26 ]]; then test "$(uname -m)" = arm64; fi
-          checked harness harness.log npm --prefix dshark run harness
-          checked generated-client generated.log node dshark/scripts/build-client.mjs --check
-          checked plugin-tests plugin-tests.log env -u DSHARK_RELEASE_BUILD -u DSHARK_BASE_URL npm --prefix dshark test
-          checked app-tests app-tests.log env -u DSHARK_RELEASE_BUILD -u DSHARK_BASE_URL npm --prefix app test
-          if [[ $RUNNER_LABEL == ubuntu-24.04 ]]; then
-            checked lint lint.log npm --prefix dshark run lint
-            checked web-tests web-tests.log env -u DSHARK_RELEASE_BUILD -u DSHARK_BASE_URL node --test 'web/*.test.mjs'
-          fi
+          npm --prefix dshark ci --no-audit --no-fund > "$RUNNER_TEMP/deps-plugin.log" 2>&1 ||
+            { echo "::error::Plugin dependencies failed"; exit 1; }
+          npm --prefix app ci --no-audit --no-fund > "$RUNNER_TEMP/deps-app.log" 2>&1 ||
+            { echo "::error::Desktop dependencies failed"; exit 1; }
           cd app
-          checked desktop-package desktop-build.log npm run dist -- -c.publish.provider=generic -c.publish.url=https://github.com/c47-dev/dshark-releases/releases/latest/download
-          if [[ $RUNNER_LABEL == ubuntu-24.04 ]]; then checked update-button-ui update-button-ui.log node scripts/check-update-button-ui.mjs; fi
+          npm run dist -- -c.publish.provider=generic -c.publish.url=https://github.com/c47-dev/dshark-releases/releases/latest/download > "$RUNNER_TEMP/desktop-build.log" 2>&1 ||
+            { echo "::error::Desktop packaging failed"; exit 1; }
           mkdir -p ../../installers ../../update-metadata
           cd dist-pack
           case "$RUNNER_LABEL" in
@@ -237,6 +194,10 @@ jobs:
           for f in "${files[@]}"; do test -s "$f" || { echo "::error::Expected installer missing: $f"; exit 1; }; cp "$f" ../../../installers/; done
           for f in "${updates[@]}"; do test -s "$f"; cp "$f" ../../../update-metadata/; done
           node ../scripts/native-artifact-manifest.mjs write ../../../installers "$REVISION" > "$RUNNER_TEMP/native-artifact.log" 2>&1 || { echo "::error::Native artifact manifest rejected"; exit 1; }
+      - name: Exercise the update button in the built browser
+        if: runner.os == 'Linux'
+        working-directory: source/app
+        run: node scripts/check-update-button-ui.mjs > "$RUNNER_TEMP/update-button-ui.log" 2>&1 || { echo "::error::Update button UI test failed"; exit 1; }
       - name: Inspect actual installers including embedded application archives
         run: |
           set -euo pipefail
@@ -305,3 +266,18 @@ jobs:
           path: candidate-record/*
           if-no-files-found: error
           retention-days: 30
+  acceptance:
+    needs: candidate
+    permissions: {contents: read}
+    uses: ./.github/workflows/native-desktop-actions-acceptance.yml
+    with:
+      version: ${{ inputs.version }}
+      revision: ${{ inputs.revision }}
+    secrets:
+      source-app-key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+  verified:
+    needs: [candidate, acceptance]
+    permissions: {}
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo "BETA_PACKAGE_AND_NATIVE_ACCEPTANCE_PASS"

@@ -1,12 +1,59 @@
 """Offline regression checks using synthetic fixtures only; no secret values or private source."""
 import hashlib,io,json,os,pathlib,shutil,subprocess,sys,tarfile,tempfile,unittest,zipfile
+from textwrap import dedent
 sys.dont_write_bytecode=True
 HERE=pathlib.Path(__file__).resolve().parent
+BASH=os.environ.get('TEST_BASH','bash')
 
 def run(script,*args,env=None):
     return subprocess.run([sys.executable,str(HERE/script),*map(str,args)],capture_output=True,text=True,env=env)
 
 class Boundaries(unittest.TestCase):
+    def test_release_refs(self):
+        script=(HERE/'release-ref.sh').as_posix()
+        allowed=('release/0.0.11-beta.1', 'release/0.0.11-beta.2', 'release/0.0.11-hotfix.1')
+        denied=('', 'release/0.0.11', 'release/0.0.11-beta.0', 'release/0.0.11-beta.extra.2', 'release/0.0.12-beta.2')
+        for ref in allowed+denied:
+            result=subprocess.run([BASH,'-c','source "$1"; release_ref 0.0.11 "$2"','fixture',script,ref],
+                                  capture_output=True,text=True)
+            if ref in allowed:
+                self.assertEqual((result.returncode,result.stdout.strip()),(0,ref))
+            else:
+                self.assertEqual(result.returncode,1)
+
+    @unittest.skipUnless(shutil.which('jq'), 'requires jq')
+    def test_promotion_accepts_only_the_complete_freeze(self):
+        root=HERE.parent.parent
+        workflow=(root/'.github/workflows/publish-verified.yml').read_text()
+        guard=dedent(workflow.split('      - name: Require the successful freeze and native acceptance run\n',1)[1]
+                     .split('        run: |\n',1)[1].split('      - uses:',1)[0])
+        freeze={'head_sha':'a'*40,'head_branch':'main','event':'workflow_dispatch','path':'.github/workflows/build.yml',
+                'status':'completed','conclusion':'success','display_title':f'DSHark candidate 0.0.11 {"b"*40} release/0.0.11-beta.2'}
+        verified=[{'name':'verified','conclusion':'success'}]
+        gh='gh() { if [[ $2 == *"/jobs?"* ]]; then printf "%s" "$JOBS"; else printf "%s" "$FREEZE"; fi; }\n'
+        with tempfile.TemporaryDirectory() as d:
+            envfile=pathlib.Path(d)/'env'
+            env={**os.environ,'BUILD_RUN_ID':'123','CHANNEL':'stable','GITHUB_SHA':'a'*40,
+                 'GITHUB_ENV':str(envfile),'GITHUB_REPOSITORY':'fixture/distribution'}
+            for run,jobs,expected in [(freeze,verified,0),(freeze,[],1),
+                                      (freeze,verified+[{'name':'acceptance','conclusion':'skipped'}],1),
+                                      ({**freeze,'conclusion':'failure'},verified,1),
+                                      ({**freeze,'head_sha':'c'*40},verified,1)]:
+                result=subprocess.run([BASH,'-c',gh+guard],cwd=root,env={**env,'FREEZE':json.dumps(run),
+                                      'JOBS':json.dumps({'jobs':jobs})},capture_output=True,text=True)
+                self.assertEqual(int(result.returncode!=0),expected,result.stderr)
+            self.assertEqual(dict(line.split('=',1) for line in envfile.read_text().splitlines()),
+                             {'VERSION':'0.0.11','REVISION':'b'*40})
+            target=dedent(workflow.split('      - name: Check publication target\n',1)[1]
+                          .split('        run: |\n',1)[1].split('      - name:',1)[0])
+            gh='gh() { case "$2" in --paginate) printf "%s" "$RELEASES";; */matching-refs/*) printf "%s" "$TAGS";; *) echo v0.0.10;; esac; }\n'
+            for releases,tags,expected in [('[]','[]',0),('[{"tag_name":"v0.0.11"}]','[]',1),
+                                          ('[]','[{"ref":"refs/tags/v0.0.11"}]',1)]:
+                result=subprocess.run([BASH,'-c',gh+target],cwd=root,env={**env,'VERSION':'0.0.11',
+                                      'RELEASES':releases,'TAGS':tags},capture_output=True,text=True)
+                self.assertEqual(int(result.returncode!=0),expected,result.stderr)
+        self.assertLess(workflow.index("assert assets[f.name]['digest']"),workflow.index('gh release edit "$tag" --draft=false --latest'))
+
     def test_source_gate(self):
         with tempfile.TemporaryDirectory() as d:
             base=pathlib.Path(d); root=base/'source';root.mkdir();(root/'scripts').mkdir()

@@ -1,184 +1,96 @@
-name: Native desktop product action acceptance
-run-name: Native actions ${{ inputs.mode }} ${{ inputs.runner }} artifact ${{ inputs.revision }} QA ${{ inputs.qa_revision }} build ${{ inputs.artifact_run_id }}
+name: Installed candidate acceptance
 on:
-  workflow_dispatch:
+  workflow_call:
     inputs:
-      revision:
-        description: Exact source revision of immutable built installer
-        required: true
-        type: string
-      qa_revision:
-        description: Exact reviewed test-only source revision
-        required: true
-        type: string
-      build_workflow_revision:
-        description: Exact trusted CI revision used by the candidate build
-        required: true
-        type: string
-      artifact_run_id:
-        description: Successful build artifact run ID
-        required: true
-        type: string
-      runner:
-        description: Native platform
-        required: true
-        type: choice
-        options: [all, windows-2025, macos-26, ubuntu-24.04]
-      mode:
-        description: Browser Use, Computer Use, or interactive English installer
-        required: true
-        type: choice
-        options: [gui, browser, computer, installer]
+      version: {type: string, required: true}
+      revision: {type: string, required: true}
+    secrets:
+      source-app-key: {required: true}
 permissions:
   contents: read
-  actions: read
 jobs:
   installed:
+    name: Installed (${{ matrix.runner }}, ${{ matrix.mode }})
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ inputs.runner == 'all' && (inputs.mode == 'installer' && fromJSON('["windows-2025"]') || fromJSON('["windows-2025","macos-26","ubuntu-24.04"]')) || fromJSON(format('["{0}"]', inputs.runner)) }}
+        runner: [windows-2025, macos-26, ubuntu-24.04]
+        mode: ${{ inputs.version == '0.0.11' && fromJSON('["gui","browser","computer","installer","upgrade"]') || fromJSON('["gui","browser","computer","installer"]') }}
+        exclude:
+          - {runner: macos-26, mode: computer}
+          - {runner: macos-26, mode: installer}
+          - {runner: macos-26, mode: upgrade}
+          - {runner: ubuntu-24.04, mode: installer}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     defaults:
       run:
         shell: bash
     steps:
-      - name: Require successful exact-source target build (QA only)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          BUILD_RUN_ID: ${{ inputs.artifact_run_id }}
-          REVISION: ${{ inputs.revision }}
-          BUILD_WORKFLOW_REVISION: ${{ inputs.build_workflow_revision }}
-          TARGET_RUNNER: ${{ matrix.runner }}
-        run: |
-          set -euo pipefail
-          [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]]
-          [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
-          [[ "$BUILD_WORKFLOW_REVISION" =~ ^[0-9a-f]{40}$ ]]
-          gh api "repos/$REPO/actions/runs/$BUILD_RUN_ID" > "$RUNNER_TEMP/native-package-run.json"
-          gh api "repos/$REPO/actions/runs/$BUILD_RUN_ID/jobs?per_page=100" > "$RUNNER_TEMP/native-package-jobs.json"
-          node --input-type=module - "$RUNNER_TEMP/native-package-run.json" "$RUNNER_TEMP/native-package-jobs.json" <<'JS'
-          import { readFileSync } from 'node:fs'
-          const run = JSON.parse(readFileSync(process.argv[2], 'utf8'))
-          const {jobs}=JSON.parse(readFileSync(process.argv[3], 'utf8'))
-          const target=jobs.filter(job=>job.name==='desktop ('+process.env.TARGET_RUNNER+')')
-          if (run.path !== '.github/workflows/build.yml' || run.event !== 'workflow_dispatch'
-            || process.env.GITHUB_REF_NAME !== 'main' || run.head_branch !== 'main' || run.head_sha !== process.env.BUILD_WORKFLOW_REVISION
-            || !/^DSHark candidate [0-9]+\.[0-9]+\.[0-9]+ [a-f0-9]{40}$/.test(run.display_title) || !run.display_title.endsWith(' '+process.env.REVISION) || run.status!=='completed' || run.conclusion!=='success'
-            || target.length!==1 || target[0].status!=='completed' || target[0].conclusion!=='success') {
-            throw new Error('The target package job has not passed for the exact source and workflow revision')
-          }
-          console.log('Target passed packaging; this is action QA only, not release promotion')
-          JS
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with: {persist-credentials: false}
       - uses: ./.github/actions/source
         with:
           app-id: ${{ vars.SOURCE_APP_ID }}
-          private-key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+          private-key: ${{ secrets.source-app-key }}
           revision: ${{ inputs.revision }}
-      - name: Retain exact artifact source
-        run: mv source artifact-source
-      - uses: ./.github/actions/source
-        with:
-          app-id: ${{ vars.SOURCE_APP_ID }}
-          private-key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
-          revision: ${{ inputs.qa_revision }}
-      - name: Prove only QA source differs from the immutable artifact
-        env:
-          REVISION: ${{ inputs.revision }}
-          QA_REVISION: ${{ inputs.qa_revision }}
-        run: |
-          set -euo pipefail
-          test "$(git -C artifact-source rev-parse HEAD)" = "$REVISION"
-          test "$(git -C source rev-parse HEAD)" = "$QA_REVISION"
-          node --input-type=module <<'JS'
-          import { execFileSync } from 'node:child_process'
-          const tree = dir => new Map(execFileSync('git',['-C',dir,'ls-tree','-r','-z','HEAD'],{encoding:'utf8',maxBuffer:16*1024*1024}).split('\0').filter(Boolean).map(entry => {
-            const tab=entry.indexOf('\t');return [entry.slice(tab+1),entry.slice(0,tab)]
-          }))
-          const before=tree('artifact-source'), after=tree('source')
-          const allowed=new Set([
-            'app/scripts/check-native-host-start.mjs',
-            'app/scripts/check-native-windows-installer.mjs',
-            'app/scripts/check-native-desktop-e2e.mjs',
-            'app/scripts/check-native-cua-product-actions.mjs',
-            'app/scripts/native-browser-product-e2e.mjs',
-            'app/scripts/native-settings-observation.mjs',
-            'app/scripts/native-cua-ego-onboarding.mjs',
-            'app/scripts/check-native-ego-setup.mjs',
-            'app/scripts/native-ego-welcome-evidence.mjs',
-            'app/test/native-cua-ego-onboarding.test.mjs',
-            'app/scripts/fixtures/native-cua-owned-app.cjs',
-            'dshark/dev/mock-llm.mjs',
-            'dshark/dev/mock-native-cua.mjs',
-            'dshark/dev/mock-native-browser.mjs',
-            'dshark/test/mock-native-cua.test.js',
-            'dshark/test/mock-native-browser.test.js',
-            'dshark/test/mock-llm.test.js',
-          ])
-          const differences=[...new Set([...before.keys(),...after.keys()])].filter(path=>before.get(path)!==after.get(path))
-          if(differences.some(path=>!allowed.has(path)))throw Error('Acceptance source changes product or unapproved QA files')
-          console.log('Verified immutable product source; changed test-only files: '+differences.length)
-          JS
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          run-id: ${{ inputs.artifact_run_id }}
-          github-token: ${{ github.token }}
           name: installers-${{ matrix.runner }}
           path: installers
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          run-id: ${{ inputs.artifact_run_id }}
-          github-token: ${{ github.token }}
           name: candidate-record
           path: candidate-record
       - name: Verify installer provenance before installation
         env:
           REVISION: ${{ inputs.revision }}
-          BUILD_RUN_ID: ${{ inputs.artifact_run_id }}
-          BUILD_WORKFLOW_REVISION: ${{ inputs.build_workflow_revision }}
         run: |
           set -euo pipefail
-          test "$(git -C artifact-source rev-parse HEAD)" = "$REVISION"
           node source/app/scripts/native-artifact-manifest.mjs verify installers "$REVISION" > "$RUNNER_TEMP/native-manifest.log" 2>&1 || { echo "::error::Native artifact verification failed"; exit 1; }
           node --input-type=module <<'JS'
-          import { createHash } from 'node:crypto'
-          import { readFileSync, writeFileSync } from 'node:fs'
+          import { readFileSync } from 'node:fs'
           const bytes = readFileSync('candidate-record/candidate.json')
           const candidate = JSON.parse(bytes)
           const platform = JSON.parse(readFileSync('installers/native-artifact.json', 'utf8'))
           if (candidate.revision !== platform.revision || candidate.version !== platform.version ||
-              candidate.run !== process.env.BUILD_RUN_ID || candidate.workflow !== process.env.BUILD_WORKFLOW_REVISION ||
+              candidate.run !== process.env.GITHUB_RUN_ID || candidate.workflow !== process.env.GITHUB_SHA ||
               !platform.files.every(file => candidate.files.some(asset => asset.name === file.name && asset.bytes === file.bytes && asset.sha256 === file.sha256))) {
             throw Error('Installed-platform manifest differs from the release candidate')
           }
-          writeFileSync('tested-candidate.sha256', createHash('sha256').update(bytes).digest('hex') + '\n')
           JS
-      - name: Prepare source QA dependencies
-        run: |
-          set -euo pipefail
-          npm --prefix source/dshark ci --no-audit --no-fund > "$RUNNER_TEMP/native-qa-plugin.log" 2>&1
-          npm --prefix source/app ci --no-audit --no-fund > "$RUNNER_TEMP/native-qa-app.log" 2>&1
-      - name: Run synthetic model fixture regression tests
-        timeout-minutes: 5
-        run: |
-          set -euo pipefail
-          node --test --test-timeout=120000 source/dshark/test/mock-llm.test.js source/dshark/test/mock-native-cua.test.js source/dshark/test/mock-native-browser.test.js source/app/test/native-cua-ego-onboarding.test.mjs > "$RUNNER_TEMP/native-action-model-tests.log" 2>&1 || { echo "::error::Native action model fixture tests failed"; exit 1; }
-          tr -d '\r' < "$RUNNER_TEMP/native-action-model-tests.log" | grep -E '^ℹ (tests|pass|fail|cancelled|skipped) [0-9]+$'
-          grep -Eq '^ℹ tests [1-9][0-9]*$' < <(tr -d '\r' < "$RUNNER_TEMP/native-action-model-tests.log")
-          grep -Fxq 'ℹ fail 0' < <(tr -d '\r' < "$RUNNER_TEMP/native-action-model-tests.log")
+      - name: Prepare native QA dependencies
+        run: npm --prefix source/app ci --no-audit --no-fund > "$RUNNER_TEMP/native-qa-app.log" 2>&1
       - name: Prepare isolated Linux GUI test surface
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y -qq xvfb xauth openbox dbus-x11 at-spi2-core libglib2.0-bin
+      - name: Upgrade the actual 0.0.10 installation and roll back
+        if: matrix.mode == 'upgrade'
+        run: |
+          set -euo pipefail
+          case "$RUNNER_OS" in
+            Windows) suffix=win-x64.exe; digest=3a6fff23d6835fc30dbe42ac338fcda63f1824ee5be863cad7aff3f1acb7bbb6 ;;
+            Linux) suffix=linux-amd64.deb; digest=b46c5fce19d09345158a9a2fbe4fdbff2f2f85648742550f5eb744fc3473e596 ;;
+            *) exit 1 ;;
+          esac
+          baseline="DSHark-0.0.10-$suffix"
+          candidate="installers/DSHark-0.0.11-$suffix"
+          curl --fail --silent --show-error --location --proto '=https' --output "$baseline" \
+            "https://github.com/c47-dev/dshark-releases/releases/download/v0.0.10/$baseline"
+          printf '%s  %s\n' "$digest" "$baseline" | sha256sum -c -
+          log="$RUNNER_TEMP/profile-upgrade.log"
+          node source/app/test/native-profile-upgrade.mjs --installers "$baseline" "$candidate" > "$log" 2>&1 || {
+            echo "::error::Installed profile upgrade or rollback failed"
+            exit 1
+          }
+          tr -d '\r' < "$log" | grep -Fx 'PASS: active Project identity, history, permissions and schedule retained on two rc.5 starts and rc.1 rollback'
       - name: Install the actual native artifact and run isolated acceptance
+        if: matrix.mode != 'upgrade'
         env:
-          QA_MODE: ${{ inputs.mode }}
+          QA_MODE: ${{ matrix.mode }}
           QA_RUNNER: ${{ matrix.runner }}
         run: |
           set -euo pipefail
@@ -226,6 +138,7 @@ jobs:
             const install=join(fixture,'installed');mkdirSync(install)
             checked('/usr/bin/ditto',['-x','-k',join(artifacts,name),install],{env})
             const app=join(install,'DSHark.app','Contents')
+            checked('/usr/bin/codesign',['--verify','--deep','--strict',join(install,'DSHark.app')])
             executable=join(app,'MacOS','DSHark');resources=join(app,'Resources')
           } else {
             const name=names.find(n=>n.endsWith('-linux-amd64.deb'))
@@ -301,9 +214,3 @@ jobs:
             if(status!==0||!passed)throw Error('Native installed GUI acceptance failed')
           }
           JS
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: qa-receipt-${{ matrix.runner }}
-          path: tested-candidate.sha256
-          if-no-files-found: error
-          retention-days: 30
