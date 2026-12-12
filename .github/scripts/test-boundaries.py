@@ -121,13 +121,18 @@ class Boundaries(unittest.TestCase):
                     p=sub/name;p.write_text('synthetic '+name);add(p)
                     if group.startswith('installers'):add(p,'DSHark-'+suffix)
             for runner in ['windows-2025','macos-26','ubuntu-24.04']:(root/f'installers-{runner}'/'native-artifact.json').write_text('{}')
-            for arch in ['amd64','arm64']:(root/f'image-receipt-{arch}'/f'{arch}.txt').write_text(img)
+            image_sources={arch:'ghcr.io/c47-dev/dshark@sha256:'+digit*64 for arch,digit in [('amd64','a'),('arm64','b')]}
+            for arch,source in image_sources.items():(root/f'image-receipt-{arch}'/f'{arch}.txt').write_text(source+'\n')
             rec=root/'candidate-record'
             for name,text in [('dshark-release.json',json.dumps({'commit':rev,'image':img,'tag':'v'+version})),('SHA256SUMS.txt','synthetic sums'),('notes.md','synthetic notes')]:
                 p=rec/name;p.write_text(text);add(p)
-            (rec/'candidate.json').write_text(json.dumps({'schema':1,'version':version,'revision':rev,'sourceTree':tree,'workflow':workflow,'run':'123','image':img,'files':entries}))
+            (rec/'candidate.json').write_text(json.dumps({'schema':1,'version':version,'revision':rev,'sourceTree':tree,'workflow':workflow,'run':'123','image':img,'imageSources':image_sources,'files':entries}))
             env={**os.environ,'VERSION':version,'REVISION':rev,'BUILD_RUN_ID':'123','BUILD_WORKFLOW_REVISION':workflow,'SOURCE_TREE':tree}
             self.assertEqual(run('verify-promotion.py',root,pathlib.Path(d)/'verified',env=env).returncode,0)
+            amd=root/'image-receipt-amd64'/'amd64.txt'
+            amd.write_text(image_sources['arm64']+'\n')
+            self.assertEqual(run('verify-promotion.py',root,pathlib.Path(d)/'changed-receipt',env=env).returncode,1)
+            amd.write_text(image_sources['amd64']+'\n')
             (root/'installers-windows-2025'/f'DSHark-{version}-win-x64.exe').write_text('tampered')
             self.assertEqual(run('verify-promotion.py',root,pathlib.Path(d)/'blocked',env=env).returncode,1)
 if __name__=='__main__':unittest.main()

@@ -49,7 +49,7 @@ jobs:
           APP_ID: ${{ vars.SOURCE_APP_ID }}
           APP_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
         run: |
-          [[ $VERSION =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ && $REVISION =~ ^[0-9a-f]{40}$ ]]
+          [[ $VERSION =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ && $REVISION =~ ^[0-9a-f]{40}$ ]] || exit 1
           if [[ -z $APP_ID || -z $APP_KEY ]]; then
             echo 'Configure SOURCE_APP_ID and SOURCE_APP_PRIVATE_KEY for the private source repository.'
             exit 1
@@ -71,9 +71,9 @@ jobs:
           set -euo pipefail
           branch="release/$VERSION"
           if [[ -n $CANDIDATE_REF ]]; then
-            [[ $CANDIDATE_REF == "release/$VERSION-hotfix."* ]]
+            [[ $CANDIDATE_REF == "release/$VERSION-hotfix."* ]] || exit 1
             suffix=${CANDIDATE_REF#release/$VERSION-hotfix.}
-            [[ $suffix =~ ^[1-9][0-9]*$ ]]
+            [[ $suffix =~ ^[1-9][0-9]*$ ]] || exit 1
             branch="$CANDIDATE_REF"
             gh api "repos/c47-dev/dshark/git/ref/tags/v$VERSION" --jq .object.sha >/dev/null 2>&1
           fi
@@ -146,7 +146,9 @@ jobs:
         env:
           REGISTRY_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io >/dev/null' EXIT
           ref="$IMAGE:build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           amd=$(cat image-receipts/image-receipt-amd64/amd64.txt)
           arm=$(cat image-receipts/image-receipt-arm64/arm64.txt)
@@ -154,9 +156,12 @@ jobs:
           docker buildx imagetools create -t "$ref" "$amd" "$arm"
           digest=$(docker buildx imagetools inspect "$ref" --format '{{.Manifest.Digest}}')
           [[ $digest =~ ^sha256:[a-f0-9]{64}$ ]]
+          docker buildx imagetools inspect "$IMAGE@$digest" --raw |
+            jq -e --arg amd "${amd##*@}" --arg arm "${arm##*@}" '
+              [.manifests[] | {arch:.platform.architecture, os:.platform.os, digest}] | sort_by(.arch) ==
+              [{arch:"amd64",os:"linux",digest:$amd},{arch:"arm64",os:"linux",digest:$arm}]
+            '
           echo "image=$IMAGE@$digest" >> "$GITHUB_OUTPUT"
-          docker logout ghcr.io
-          docker buildx imagetools inspect "$IMAGE@$digest" --raw | jq -e '[.manifests[].platform.architecture] | sort == ["amd64","arm64"]'
   desktop:
     needs: preflight
     permissions: {contents: read}
@@ -241,7 +246,17 @@ jobs:
       - name: Inspect update metadata before upload
         run: |
           set -euo pipefail
-          if [[ "$RUNNER_OS" == Windows ]]; then python .github/scripts/output-boundary.py tree update-metadata; else python3 .github/scripts/output-boundary.py tree update-metadata; fi
+          case "$RUNNER_OS" in
+            Windows)
+              node .github/scripts/check-update-feed.mjs update-metadata/latest.yml "$VERSION" "installers/DSHark-$VERSION-win-x64.exe"
+              python .github/scripts/output-boundary.py tree update-metadata
+              ;;
+            Linux)
+              node .github/scripts/check-update-feed.mjs update-metadata/latest-linux.yml "$VERSION" "installers/DSHark-$VERSION-linux-x86_64.AppImage" "installers/DSHark-$VERSION-linux-amd64.deb"
+              python3 .github/scripts/output-boundary.py tree update-metadata
+              ;;
+            macOS) test -z "$(ls -A update-metadata)" ;;
+          esac
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: installers-${{ matrix.runner }}
@@ -278,7 +293,7 @@ jobs:
           set -euo pipefail
           node .github/scripts/collect-candidate.mjs candidate-inputs installers
           node source/app/scripts/release-notes.mjs "$VERSION" installers metadata > notes.md 2> "$RUNNER_TEMP/release-notes.log" || { echo "::error::Release metadata rejected"; exit 1; }
-          node .github/scripts/candidate-receipt.mjs installers metadata notes.md
+          node .github/scripts/candidate-receipt.mjs installers metadata notes.md candidate-inputs
           mkdir candidate-record
           cp metadata/dshark-release.json metadata/SHA256SUMS.txt notes.md candidate.json candidate-record/
           python3 .github/scripts/output-boundary.py tree candidate-record
