@@ -1,6 +1,7 @@
 [
   ".github/workflows", ".gitignore", ".gitattributes", ".dockerignore",
   "AGENTS.md", "README.md", "start.ps1", "LICENSE", "NOTICE", "SECURITY_MODEL.md",
-  "app", "dshark", "web", "scripts", "mobile/package.json", "mobile/package-lock.json", "mobile/app.json",
+  "app", "dshark", "web", "scripts",
+  "mobile/SwiftUI/project.yml", "mobile/SwiftUI/DSHark.xcodeproj/project.pbxproj",
   "qa/package.json", "qa/package-lock.json"
 ]

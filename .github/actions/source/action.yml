@@ -51,9 +51,8 @@ runs:
           /dshark/
           /web/
           /scripts/
-          /mobile/package.json
-          /mobile/package-lock.json
-          /mobile/app.json
+          /mobile/SwiftUI/project.yml
+          /mobile/SwiftUI/DSHark.xcodeproj/project.pbxproj
           /qa/package.json
           /qa/package-lock.json
     - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020

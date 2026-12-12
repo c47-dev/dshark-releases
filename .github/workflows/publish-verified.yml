@@ -96,6 +96,25 @@ jobs:
         run: |
           python3 .github/scripts/verify-promotion.py candidate-inputs verified
           # Installer bytes were inspected before upload; exact digest verification above is the promotion gate.
+      - name: Require native QA for the verified candidate receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum verified/candidate.json | cut -d' ' -f1 > expected-candidate.sha256
+          check_receipts() {
+            local run="$1"
+            shift
+            for runner in "$@"; do
+              gh run download "$run" -n "qa-receipt-$runner" -D "receipts/$run/$runner"
+              cmp -s expected-candidate.sha256 "receipts/$run/$runner/tested-candidate.sha256"
+            done
+          }
+          check_receipts "$GUI" windows-2025 macos-26 ubuntu-24.04
+          check_receipts "$BROWSER" windows-2025 macos-26 ubuntu-24.04
+          check_receipts "$WIN_COMPUTER" windows-2025
+          check_receipts "$LINUX_COMPUTER" ubuntu-24.04
+          check_receipts "$INSTALLER" windows-2025
       - name: Publish exact verified assets without rebuilding
         env:
           GH_TOKEN: ${{ github.token }}

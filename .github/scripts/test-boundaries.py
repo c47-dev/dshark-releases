@@ -1,5 +1,5 @@
 """Offline regression checks using synthetic fixtures only; no secret values or private source."""
-import hashlib,io,json,os,pathlib,subprocess,sys,tarfile,tempfile,unittest,zipfile
+import hashlib,io,json,os,pathlib,shutil,subprocess,sys,tarfile,tempfile,unittest,zipfile
 sys.dont_write_bytecode=True
 HERE=pathlib.Path(__file__).resolve().parent
 
@@ -46,6 +46,21 @@ class Boundaries(unittest.TestCase):
             self.assertEqual(run('output-boundary.py','tree',root).returncode,0)
             with zipfile.ZipFile(archive,'w',compression=zipfile.ZIP_DEFLATED) as z:z.writestr('.env','synthetic fixture')
             self.assertEqual(run('output-boundary.py','tree',root).returncode,1)
+    @unittest.skipUnless(shutil.which('dpkg-deb'), 'requires dpkg-deb')
+    def test_deb_control_archive_is_inspected(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=pathlib.Path(d); package=root/'pkg'; control=package/'DEBIAN'
+            control.mkdir(parents=True)
+            (control/'control').write_text('Package: fixture\nVersion: 1\nArchitecture: all\nMaintainer: Fixture <fixture@example.invalid>\nDescription: Synthetic package\n')
+            postinst=control/'postinst'
+            archive=root/'fixture.deb'
+            def inspect(body):
+                postinst.write_text('#!/bin/sh\n# '+body+'\n')
+                postinst.chmod(0o755)
+                subprocess.run(['dpkg-deb','-Zxz','--build',str(package),str(archive)],check=True,capture_output=True)
+                return run('output-boundary.py','installer',root,archive)
+            self.assertEqual(inspect('synthetic fixture').returncode,0)
+            self.assertEqual(inspect('gh'+'p_'+'a'*40).returncode,1)
     def test_first_party_maps_and_profile_names(self):
         with tempfile.TemporaryDirectory() as d:
             root=pathlib.Path(d);vendor=root/'node_modules/dshark/node_modules/public-package';vendor.mkdir(parents=True)
