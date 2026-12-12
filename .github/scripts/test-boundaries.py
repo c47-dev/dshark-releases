@@ -11,7 +11,7 @@ class Boundaries(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             base=pathlib.Path(d); root=base/'source';root.mkdir();(root/'scripts').mkdir()
             (root/'scripts/release-inputs.json').write_bytes((HERE/'release-inputs.json').read_bytes())
-            (root/'README.md').write_text('synthetic')
+            (root/'NOTICE').write_text('synthetic')
             def git(*args):return subprocess.check_output(['git','-C',str(root),*args],stderr=subprocess.DEVNULL,text=True).strip()
             git('init','-q');git('add','.');git('-c','user.name=Synthetic','-c','user.email=fixture@example.com','commit','-qm','fixture')
             env={**os.environ,'REVISION':git('rev-parse','HEAD'),'RUNNER_TEMP':str(base),'GITHUB_ENV':str(base/'env')}
@@ -24,10 +24,11 @@ class Boundaries(unittest.TestCase):
             (root/'.env').unlink();env['OPENAI_API_KEY']='synthetic fixture'
             self.assertEqual(source().returncode,1)
             env.pop('OPENAI_API_KEY')
-            (root/'private-only.txt').write_text('synthetic excluded blob')
-            git('add','private-only.txt');git('-c','user.name=Synthetic','-c','user.email=fixture@example.com','commit','-qm','excluded fixture')
+            excluded = root/'web/migration-design.md'; excluded.parent.mkdir()
+            excluded.write_text('synthetic excluded blob')
+            git('add','web/migration-design.md');git('-c','user.name=Synthetic','-c','user.email=fixture@example.com','commit','-qm','excluded fixture')
             env['REVISION']=git('rev-parse','HEAD')
-            git('update-index','--skip-worktree','private-only.txt');(root/'private-only.txt').unlink()
+            git('update-index','--skip-worktree','web/migration-design.md');excluded.unlink()
             self.assertEqual(source().returncode,1)
     def test_file_gate(self):
         with tempfile.TemporaryDirectory() as d:

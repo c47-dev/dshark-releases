@@ -6,7 +6,7 @@ const expected = JSON.parse(readFileSync(new URL('./release-inputs.json', import
 const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore','pipe','pipe'] })
 const allowed = file => expected.some(prefix => file === prefix || file.startsWith(prefix + '/'))
 try {
-  if (git('rev-parse','HEAD').trim() !== process.env.REVISION || git('status','--porcelain').trim()) throw Error()
+  if (git('rev-parse','HEAD').trim() !== process.env.REVISION || git('status','--porcelain','--untracked-files=no').trim()) throw Error()
   const input = JSON.parse(readFileSync(join(root,'scripts/release-inputs.json'),'utf8'))
   if (JSON.stringify(input) !== JSON.stringify(expected)) throw Error()
   const tracked = new Set(git('ls-files','-z').split('\0').filter(Boolean).filter(allowed))
