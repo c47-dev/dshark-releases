@@ -83,6 +83,10 @@ jobs:
           printf '%s  %s\n' "$digest" "$baseline" | sha256sum -c -
           log="$RUNNER_TEMP/profile-upgrade.log"
           node source/app/test/native-profile-upgrade.mjs --installers "$baseline" "$candidate" > "$log" 2>&1 || {
+            tr -d '\r' < "$log" | grep -E '^PROFILE_QA_(INSTALL|START) phase=(baseline|candidate|permission|rollback)$|^PASS (baseline|candidate|permission|rollback): original (Word, Excel and PowerPoint bytes and PDF previews|attachment reference and full document contents)$' || true
+            for code in ETIMEDOUT ENOENT EACCES EPERM ERR_ASSERTION ERR_MODULE_NOT_FOUND ENOSPC; do
+              if grep -qw "$code" "$log"; then echo "PROFILE_QA_ERROR $code"; fi
+            done
             echo "::error::Installed profile upgrade or rollback failed"
             exit 1
           }
