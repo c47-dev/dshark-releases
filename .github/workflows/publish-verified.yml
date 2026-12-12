@@ -100,9 +100,10 @@ jobs:
           tag=$RELEASE_TAG
           mv verified/notes.md notes.md
           if [[ $CHANNEL != stable ]]; then
-            printf 'DSHark %s same-version hotfix (verified candidate build %s). Manual download only; stable update feed unchanged.\n' "$VERSION" "$BUILD_RUN_ID" > notes.md
+            printf 'DSHark %s same-version hotfix (verified candidate build %s). Manual download only; stable update feed unchanged.\n' "$VERSION" "$BUILD_RUN_ID" > hotfix-notes.md
+            sed '/^<!-- downloads -->$/,/^<!-- \/downloads -->$/d' notes.md >> hotfix-notes.md
             rm verified/latest.yml verified/latest-linux.yml
-            gh release create "$tag" --draft --prerelease --latest=false --target "$GITHUB_SHA" --title "DSHark $VERSION $CHANNEL" --notes-file notes.md verified/*
+            gh release create "$tag" --draft --prerelease --latest=false --target "$GITHUB_SHA" --title "DSHark $VERSION $CHANNEL" --notes-file hotfix-notes.md verified/*
           else
             gh release create "$tag" --draft --target "$GITHUB_SHA" --title "DSHark $VERSION" --notes-file notes.md verified/*
           fi
