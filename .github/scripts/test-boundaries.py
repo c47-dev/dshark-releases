@@ -43,7 +43,7 @@ class Boundaries(unittest.TestCase):
                                       'JOBS':json.dumps({'jobs':jobs})},capture_output=True,text=True)
                 self.assertEqual(int(result.returncode!=0),expected,result.stderr)
             self.assertEqual(dict(line.split('=',1) for line in envfile.read_text().splitlines()),
-                             {'VERSION':'0.0.11','REVISION':'b'*40})
+                             {'VERSION':'0.0.11','REVISION':'b'*40,'BETA_VERSION':'0.0.11-beta.2'})
             target=dedent(workflow.split('      - name: Check publication target\n',1)[1]
                           .split('        run: |\n',1)[1].split('      - name:',1)[0])
             gh='gh() { case "$2" in --paginate) printf "%s" "$RELEASES";; */matching-refs/*) printf "%s" "$TAGS";; *) echo v0.0.10;; esac; }\n'
@@ -51,6 +51,11 @@ class Boundaries(unittest.TestCase):
                                           ('[]','[{"ref":"refs/tags/v0.0.11"}]',1)]:
                 result=subprocess.run([BASH,'-c',gh+target],cwd=root,env={**env,'VERSION':'0.0.11',
                                       'RELEASES':releases,'TAGS':tags},capture_output=True,text=True)
+                self.assertEqual(int(result.returncode!=0),expected,result.stderr)
+            beta_env={**env,'CHANNEL':'beta','VERSION':'0.0.11','BETA_VERSION':'0.0.11-beta.2','TAGS':'[]'}
+            for releases,expected in [('[{"tag_name":"v0.0.10"}]',0),('[{"tag_name":"v0.0.11-beta.2"}]',1)]:
+                result=subprocess.run([BASH,'-c',gh+target],cwd=root,env={**beta_env,'RELEASES':releases},
+                                      capture_output=True,text=True)
                 self.assertEqual(int(result.returncode!=0),expected,result.stderr)
         self.assertLess(workflow.index("assert assets[f.name]['digest']"),workflow.index('gh release edit "$tag" --draft=false --latest'))
 
@@ -190,7 +195,9 @@ class Boundaries(unittest.TestCase):
                 sub=root/group;sub.mkdir()
                 for suffix in files:
                     name=suffix if suffix.startswith('latest') else f'DSHark-{version}-{suffix}'
-                    p=sub/name;p.write_text('synthetic '+name);add(p)
+                    p=sub/name
+                    p.write_text(f'version: {version}\nfiles:\n  - url: synthetic\n' if name.startswith('latest') else 'synthetic '+name)
+                    add(p)
                     if group.startswith('installers'):add(p,'DSHark-'+suffix)
             for runner in ['windows-2025','macos-26','ubuntu-24.04']:(root/f'installers-{runner}'/'native-artifact.json').write_text('{}')
             image_sources={arch:'ghcr.io/c47-dev/dshark@sha256:'+digit*64 for arch,digit in [('amd64','a'),('arm64','b')]}
@@ -201,6 +208,24 @@ class Boundaries(unittest.TestCase):
             (rec/'candidate.json').write_text(json.dumps({'schema':1,'version':version,'revision':rev,'sourceTree':tree,'workflow':workflow,'run':'123','image':img,'imageSources':image_sources,'files':entries}))
             env={**os.environ,'VERSION':version,'REVISION':rev,'BUILD_RUN_ID':'123','BUILD_WORKFLOW_REVISION':workflow,'SOURCE_TREE':tree}
             self.assertEqual(run('verify-promotion.py',root,pathlib.Path(d)/'verified',env=env).returncode,0)
+            stable=pathlib.Path(d)/'stable'
+            self.assertEqual(run('verify-promotion.py',root,stable,env={**env,'CHANNEL':'stable',
+                                 'BETA_VERSION':version+'-beta.10'}).returncode,0)
+            stable_manifest=json.loads((stable/'dshark-release.json').read_text())
+            self.assertEqual(stable_manifest['tag'],'v'+version)
+            self.assertEqual(stable_manifest['betaVersion'],version+'-beta.10')
+            self.assertEqual((stable/'latest.yml').read_bytes(),(pathlib.Path(d)/'verified'/'latest.yml').read_bytes())
+            beta=pathlib.Path(d)/'beta'
+            beta_env={**env,'CHANNEL':'beta','BETA_VERSION':version+'-beta.10'}
+            self.assertEqual(run('verify-promotion.py',root,beta,env=beta_env).returncode,0)
+            self.assertEqual(json.loads((beta/'dshark-release.json').read_text())['tag'],'v'+version+'-beta.10')
+            for name in ('latest.yml','latest-linux.yml'):
+                self.assertEqual((beta/name).read_text(),(pathlib.Path(d)/'verified'/name).read_text().replace(
+                    f'version: {version}\n',f'version: {version}-beta.10\n'))
+            for name in (*[f['name'] for f in entries if f['name'].startswith('DSHark-')], 'candidate.json', 'SHA256SUMS.txt'):
+                self.assertEqual((beta/name).read_bytes(),(pathlib.Path(d)/'verified'/name).read_bytes())
+            self.assertEqual(run('verify-promotion.py',root,pathlib.Path(d)/'wrong-version',
+                                 env={**beta_env,'BETA_VERSION':'1.2.4-beta.10'}).returncode,1)
             amd=root/'image-receipt-amd64'/'amd64.txt'
             amd.write_text(image_sources['arm64']+'\n')
             self.assertEqual(run('verify-promotion.py',root,pathlib.Path(d)/'changed-receipt',env=env).returncode,1)

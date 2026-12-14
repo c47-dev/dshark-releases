@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       build_run_id: {type: string, required: true}
-      channel: {type: choice, options: [stable, hotfix], default: stable}
+      channel: {type: choice, options: [stable, beta, hotfix], default: stable}
       verify_only: {type: boolean, default: true}
 permissions: {}
 concurrency:
@@ -29,7 +29,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [[ $BUILD_RUN_ID =~ ^[0-9]+$ && $CHANNEL =~ ^(hotfix|stable)$ ]]
+          [[ $BUILD_RUN_ID =~ ^[0-9]+$ && $CHANNEL =~ ^(beta|hotfix|stable)$ ]]
           title=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID" |
             jq -er --arg sha "$GITHUB_SHA" 'select(.head_sha == $sha and .head_branch == "main" and .event == "workflow_dispatch" and .path == ".github/workflows/build.yml" and .status == "completed" and .conclusion == "success") | .display_title')
           [[ $title =~ ^DSHark\ candidate\ ((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))\ ([a-f0-9]{40})\ (release/[^[:space:]]+)$ ]]
@@ -40,7 +40,8 @@ jobs:
           if [[ $CHANNEL == hotfix ]]; then
             [[ $branch == "release/$version-hotfix."* ]]
           else
-            [[ $branch != "release/$version-hotfix."* ]]
+            [[ $branch == "release/$version-beta."* ]]
+            printf 'BETA_VERSION=%s\n' "${branch#release/}" >> "$GITHUB_ENV"
           fi
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID/jobs?per_page=100" |
             jq -e '([.jobs[] | select(.name == "verified")] | length) == 1 and all(.jobs[]; .conclusion == "success")' >/dev/null
@@ -60,7 +61,11 @@ jobs:
           set -euo pipefail
           test "$(gh api "repos/c47-dev/dshark/git/ref/tags/ci-admitted/$REVISION" --jq 'select(.object.type == "commit") | .object.sha' 2>/dev/null)" = "$REVISION"
           # Private QA receipt covers actual VPS DEV digest + physical Mac CUA + independent review and owner approval.
-          test "$(gh api "repos/c47-dev/dshark/git/ref/tags/ci-ready/$VERSION/$REVISION/$BUILD_RUN_ID" --jq 'select(.object.type == "commit") | .object.sha' 2>/dev/null)" = "$REVISION"
+          if [[ $CHANNEL == beta ]]; then
+            test "$(gh api "repos/c47-dev/dshark/git/ref/heads/release/$BETA_VERSION" --jq .object.sha 2>/dev/null)" = "$REVISION"
+          else
+            test "$(gh api "repos/c47-dev/dshark/git/ref/tags/ci-ready/$VERSION/$REVISION/$BUILD_RUN_ID" --jq 'select(.object.type == "commit") | .object.sha' 2>/dev/null)" = "$REVISION"
+          fi
           tree=$(gh api "repos/c47-dev/dshark/git/commits/$REVISION" --jq .tree.sha 2>/dev/null)
           [[ $tree =~ ^[a-f0-9]{40}$ ]]
           if [[ $VERIFY_ONLY == false && ( $CHANNEL == stable || $CHANNEL == hotfix ) ]]; then
@@ -84,7 +89,10 @@ jobs:
         run: |
           set -euo pipefail
           tag=v$VERSION
-          if [[ $CHANNEL != stable ]]; then tag="$tag-$CHANNEL.$BUILD_RUN_ID"; fi
+          case "$CHANNEL" in
+            beta) tag="v$BETA_VERSION" ;;
+            hotfix) tag="$tag-hotfix.$BUILD_RUN_ID" ;;
+          esac
           gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" |
             jq -e --arg ref "refs/tags/$tag" 'all(.[]; .ref != $ref)' >/dev/null
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
@@ -99,11 +107,13 @@ jobs:
           set -euo pipefail
           tag=$RELEASE_TAG
           mv verified/notes.md notes.md
-          if [[ $CHANNEL != stable ]]; then
+          if [[ $CHANNEL == hotfix ]]; then
             printf 'DSHark %s same-version hotfix (verified candidate build %s). Manual download only; stable update feed unchanged.\n' "$VERSION" "$BUILD_RUN_ID" > hotfix-notes.md
             sed '/^<!-- downloads -->$/,/^<!-- \/downloads -->$/d' notes.md >> hotfix-notes.md
             rm verified/latest.yml verified/latest-linux.yml
             gh release create "$tag" --draft --prerelease --latest=false --target "$GITHUB_SHA" --title "DSHark $VERSION $CHANNEL" --notes-file hotfix-notes.md verified/*
+          elif [[ $CHANNEL == beta ]]; then
+            gh release create "$tag" --draft --prerelease --latest=false --target "$GITHUB_SHA" --title "DSHark $BETA_VERSION" --notes "Verified Beta build $BUILD_RUN_ID." verified/*
           else
             gh release create "$tag" --draft --target "$GITHUB_SHA" --title "DSHark $VERSION" --notes-file notes.md verified/*
           fi

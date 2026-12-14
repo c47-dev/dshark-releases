@@ -28,6 +28,8 @@ env:
   IMAGE: ghcr.io/c47-dev/dshark
 jobs:
   preflight:
+    outputs:
+      beta_version: ${{ steps.ref.outputs.beta_version }}
     permissions: {contents: read}
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
@@ -50,6 +52,7 @@ jobs:
           repositories: dshark
           permission-contents: read
       - name: Verify approved branch tip
+        id: ref
         env:
           GH_TOKEN: ${{ steps.reader.outputs.token }}
           CANDIDATE_REF: ${{ inputs.candidate_ref }}
@@ -60,6 +63,7 @@ jobs:
           if [[ $branch == "release/$VERSION-hotfix."* ]]; then
             gh api "repos/c47-dev/dshark/git/ref/tags/v$VERSION" --jq .object.sha >/dev/null 2>&1
           else
+            echo "beta_version=${branch#release/}" >> "$GITHUB_OUTPUT"
             gh api "repos/c47-dev/dshark/git/matching-refs/tags/v$VERSION" |
               jq -e --arg tag "refs/tags/v$VERSION" 'all(.[]; .ref != $tag)' >/dev/null
           fi
@@ -97,13 +101,14 @@ jobs:
         working-directory: source
         env:
           ARCH: ${{ matrix.arch }}
+          BETA_VERSION: ${{ needs.preflight.outputs.beta_version }}
         run: |
           test "$(node -p "require('./app/package.json').version")" = "$VERSION"
           npm --prefix app ci --no-audit --no-fund > "$RUNNER_TEMP/dependencies.log" 2>&1
           echo "Completed image dependencies"
           node app/scripts/prepare-release-image.mjs "$RUNNER_TEMP/distribution" > "$RUNNER_TEMP/context.log" 2>&1
           echo "Completed image context"
-          docker buildx build --platform "linux/$ARCH" --build-arg "DSHARK_SOURCE_COMMIT=$REVISION" --build-arg "DSHARK_PRODUCT_VERSION=$VERSION" --build-arg DSHARK_UID=1000 --build-arg DSHARK_GID=1000 --tag "$IMAGE:build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$ARCH" --provenance=false --load "$RUNNER_TEMP/distribution" > "$RUNNER_TEMP/image.log" 2>&1
+          docker buildx build --platform "linux/$ARCH" --build-arg "DSHARK_SOURCE_COMMIT=$REVISION" --build-arg "DSHARK_PRODUCT_VERSION=$VERSION" --build-arg "DSHARK_BETA_VERSION=$BETA_VERSION" --build-arg DSHARK_UID=1000 --build-arg DSHARK_GID=1000 --tag "$IMAGE:build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$ARCH" --provenance=false --load "$RUNNER_TEMP/distribution" > "$RUNNER_TEMP/image.log" 2>&1
       - name: Inspect all image layers before registry upload
         env:
           ARCH: ${{ matrix.arch }}
@@ -180,6 +185,8 @@ jobs:
         working-directory: source
         env:
           DSHARK_RELEASE_BUILD: '1'
+          DSHARK_RELEASE_REVISION: ${{ inputs.revision }}
+          DSHARK_BETA_VERSION: ${{ needs.preflight.outputs.beta_version }}
           DSHARK_BASE_URL: http://127.0.0.1:54321
           RUNNER_LABEL: ${{ matrix.runner }}
         run: |
