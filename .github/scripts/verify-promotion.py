@@ -42,6 +42,21 @@ try:
         shutil.copyfile(src,dst/name)
     manifest=json.loads((dst/'dshark-release.json').read_text())
     if manifest['commit']!=c['revision'] or manifest['image']!=c['image'] or manifest['tag']!='v'+version:fail()
+    channel=os.environ.get('CHANNEL')
+    beta=os.environ.get('BETA_VERSION')
+    if channel in {'stable','beta'}:
+        if not beta or not re.fullmatch(re.escape(version)+r'-beta\.[1-9][0-9]*',beta):fail()
+        manifest['betaVersion']=beta
+    if channel=='beta':
+        for name in ('latest.yml','latest-linux.yml'):
+            path=dst/name
+            original=path.read_text(encoding='utf-8')
+            metadata,count=re.subn(r'^version: '+re.escape(version)+r'$', 'version: '+beta,original,flags=re.M)
+            if count!=1:fail()
+            path.write_text(metadata,encoding='utf-8')
+        manifest['tag']='v'+beta
+    if channel in {'stable','beta'}:
+        (dst/'dshark-release.json').write_text(json.dumps(manifest,indent=2)+'\n',encoding='utf-8')
     shutil.copyfile(rec/'candidate.json',dst/'candidate.json')
     print('PROMOTION_BYTES_PASS')
 except Exception:

@@ -26,6 +26,6 @@ DSHark is an independent project built on DeepSeek Harness. This repository host
 
 ## Release channels
 
-Beta builds use the final version and are identified by their immutable source revision and build run. They do not create a GitHub Release or change the stable update feed. Stable publication promotes verified installer bytes and the same container digest without recompiling or rebuilding. Only reviewed distribution artifacts and synthetic test results are published; the development repository remains private.
+Beta packages use the final package version. The Beta update channel uses an immutable prerelease tag such as `v0.0.12-beta.2`. The existing **Publish verified DSHark candidate** workflow publishes the selected build to Beta with `channel: beta`. Beta publication leaves the stable update feed untouched. Stable publication promotes verified installer bytes and the same container digest without recompiling or rebuilding. Only reviewed distribution artifacts and synthetic test results are published; the development repository remains private.
 
 A same-version hotfix is published under a distinct immutable `vX.Y.Z-hotfix.<build-run>` preview tag. It is a manual download; it never replaces the original stable assets or changes the stable auto-update feed.
