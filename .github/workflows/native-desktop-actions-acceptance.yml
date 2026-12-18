@@ -96,8 +96,10 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb xauth openbox dbus-x11 at-spi2-core libglib2.0-bin
+          {
+            sudo apt-get update -qq &&
+            sudo apt-get install -y -qq xvfb xauth openbox dbus-x11 at-spi2-core libglib2.0-bin libxres1
+          } > "$RUNNER_TEMP/linux-deps.log" 2>&1 || { echo "::error::Linux dependencies failed"; exit 1; }
       - name: Upgrade the actual 0.0.10 installation and roll back
         if: matrix.mode == 'upgrade'
         run: |

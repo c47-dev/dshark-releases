@@ -181,6 +181,13 @@ jobs:
           app-id: ${{ vars.SOURCE_APP_ID }}
           private-key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
           revision: ${{ inputs.revision }}
+      - name: Install Linux preview build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          {
+            sudo apt-get update -qq &&
+            sudo apt-get install -y --no-install-recommends gcc libc6-dev libx11-dev libxres-dev libxcomposite-dev libxdamage-dev libxrender-dev libjpeg-dev
+          } > "$RUNNER_TEMP/linux-deps.log" 2>&1 || { echo "::error::Linux dependencies failed"; exit 1; }
       - name: Build and collect installers
         working-directory: source
         env:
