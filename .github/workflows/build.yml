@@ -232,7 +232,7 @@ jobs:
               printf 'call npm.cmd run dist -- %s\r\n' "$*" >> "$RUNNER_TEMP/package.cmd" || return 1
               # The Windows capture helper needs C++20 with the runner SDK.
               # MSVC appends _CL_ after the package's /std:c++17 argument.
-              _CL_='/std:c++20' MSYS2_ARG_CONV_EXCL='*' cmd.exe /d /c call "$(cygpath -w "$RUNNER_TEMP/package.cmd")"
+              _CL_='/std:c++20' MSYS2_ENV_CONV_EXCL='_CL_' MSYS2_ARG_CONV_EXCL='*' cmd.exe /d /c call "$(cygpath -w "$RUNNER_TEMP/package.cmd")"
             else
               npm run dist -- "$@"
             fi
