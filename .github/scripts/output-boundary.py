@@ -45,6 +45,9 @@ def safe_name(name,is_dir=False):
 # identifier. Verify the entire file hash and exact package-relative path; no
 # generic credential-pattern exemption, no personal identifier or value stored.
 PUBLIC_UPSTREAM = {
+    # npm 0.3.0-rc.1, same public DevTools identifier as the prior chunk.
+    'node_modules/@deepseek-ai/dsh-experimental-inspector/lib/devtools/chunks/common-CGxODWla.js':
+        '1f02840148a390038588b899f763ebda3dbceb03f36953d845c9fac34783b1de',
     'node_modules/@deepseek-ai/dsh-experimental-inspector/lib/devtools/chunks/common-Bs7hSOUj.js':
         '1a0ce8e6c898767544356dbed6c1b06e86c9b85f1fa5330eff9777a66953b3e4',
     # Official pinned node base image (01d566e8...), Debian Chromium 156.0.8078.129-1~deb12u1,
