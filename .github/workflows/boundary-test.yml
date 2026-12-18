@@ -25,3 +25,33 @@ jobs:
           else
             python3 .github/scripts/test-boundaries.py
           fi
+      - name: Compile pinned public Windows helper packages
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'Visual Studio unavailable' }
+          Set-Location $env:RUNNER_TEMP
+          $packages = @(
+            @{name='dsh-cua-animations';version='0.3.0-rc.1';sha='WLepM0ESHDdO9GmjdF/q4ZkPqmpOYMVJr7yH10ewLZb8d+5KPsnAwqOUi7322/vmtuT9wFDRm06uLm8ga82NwQ=='}
+            @{name='dsh-app-cast';version='0.3.0-rc.1';sha='3bOQwDmrGBPvLaPciDVhKTedh6U5YaSy1YWzymqkxUOsoNAkFhgY3B1eBlf96nh+jenqf9k54yOvGBEunK2t7Q=='}
+            @{name='libreoffice-kit';version='0.2.3';sha='MbpucYPrZpeec/smy7u8Z066JeQU6lMVK6A1oysUv1R/OATDvtlVmrsIlfcIz6bVbfJVpgregIK86dOdat9qdA=='}
+          )
+          foreach ($p in $packages) {
+            $n = $p.name
+            Invoke-WebRequest "https://registry.npmjs.org/@deepseek-ai/$n/-/$n-$($p.version).tgz" -OutFile pkg.tgz
+            if ([Convert]::ToBase64String([Security.Cryptography.SHA512]::HashData([IO.File]::ReadAllBytes("$env:RUNNER_TEMP/pkg.tgz"))) -cne $p.sha) { throw 'Integrity check failed' }
+            $dir = "app/node_modules/@deepseek-ai/$n"
+            New-Item -Type Directory -Force $dir | Out-Null
+            tar -xzf pkg.tgz -C $dir --strip-components 1
+            if ($LASTEXITCODE) { throw 'Extraction failed' }
+          }
+          foreach ($n in 'dsh-cua-animations','dsh-app-cast') {
+            @("call `"$vs\VC\Auxiliary\Build\vcvarsall.bat`" x64 || exit /b 1", "call npm.cmd --prefix app/node_modules/@deepseek-ai/$n run build:native -- --arch x64") | Set-Content helper.cmd -Encoding ascii
+            cmd /d /c call helper.cmd *> helper.log
+            if ($LASTEXITCODE) {
+              $codes = [regex]::Matches((Get-Content helper.log -Raw),'\b(?:NU|MSB|NETSDK|CS|LNK|C|RC)\d{4}\b').Value | Sort-Object -Unique
+              throw "Public helper $n failed $codes"
+            }
+          }
