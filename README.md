@@ -29,3 +29,22 @@ DSHark is an independent project built on DeepSeek Harness. This repository host
 Beta packages use the final package version. The Beta update channel uses an immutable prerelease tag such as `v0.0.12-beta.2`. The existing **Publish verified DSHark candidate** workflow publishes the selected build to Beta with `channel: beta`. Beta publication leaves the stable update feed untouched. Stable publication promotes verified installer bytes and the same container digest without recompiling or rebuilding. Only reviewed distribution artifacts and synthetic test results are published; the development repository remains private.
 
 A same-version hotfix is published under a distinct immutable `vX.Y.Z-hotfix.<build-run>` preview tag. It is a manual download; it never replaces the original stable assets or changes the stable auto-update feed.
+
+## Publishing release notes
+
+Beta and Stable use the reviewed product notes from the same verified candidate.
+Before admission, compare the notes with the changes since the last stable release.
+Include each PR, direct changes, upgrade steps and any compatibility or access changes.
+Describe features as they work in this candidate, including reversals of earlier Betas.
+
+Use the heading `# DSHark X.Y.Z`, followed by `## What's new`, an English summary
+and one section per change. Use **### Title · PR `#123`** or **### Title · Direct change**.
+End the file with the exact candidate marker, for example
+`<!-- candidate: 1.2.3-beta.2 -->`. Refresh the text and marker for every new Beta.
+Preflight checks the marker and heading format. Reviewers check the actual scope.
+
+The publication workflow checks the four installer links and the checksum link,
+removes the marker and verifies the draft description before publishing. A Beta
+adds its build number and points downloads to its own prerelease. Stable uses
+the same product text and its stable download links. A Beta never changes Latest.
+Run verification first and publish from the same workflow revision as the build.

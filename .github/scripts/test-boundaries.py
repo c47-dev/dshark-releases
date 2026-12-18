@@ -184,6 +184,46 @@ class Boundaries(unittest.TestCase):
                         i=tarfile.TarInfo(n);i.size=len(b);tf.addfile(i,io.BytesIO(b))
             image('opt/dshark/synthetic.txt',b'public fixture');self.assertEqual(run('output-boundary.py','image',p).returncode,0)
             image('opt/dshark/.env',b'synthetic fixture');self.assertEqual(run('output-boundary.py','image',p).returncode,1)
+    def test_beta_and_stable_publish_the_verified_product_notes(self):
+        repository='fixture/releases'
+        version='1.2.3'
+        stable_url=f'https://github.com/{repository}/releases/download/v{version}/'
+        beta_tag=f'v{version}-beta.2'
+        product="## What's new\n\n### Fix · PR `#14`\n\nFix a Project error.\n\n### Feature · PR `#15`\n\nAdd a Beta choice.\n"
+        names=['DSHark-1.2.3-'+name for name in ['win-x64.exe','mac-arm64.zip','linux-amd64.deb','linux-x86_64.AppImage']]
+        links=''.join(f'[Download]({stable_url}{name})\n' for name in names+['SHA256SUMS.txt'])
+        marker='<!-- candidate: 1.2.3-beta.2 -->\n'
+        notes=product+marker+'\n<!-- downloads -->\n## Download\n'+links+'<!-- /downloads -->\n'
+        with tempfile.TemporaryDirectory() as directory:
+            root=pathlib.Path(directory)
+            source=root/'notes.md'
+            source.write_text(notes,encoding='utf-8')
+            env={**os.environ,'VERSION':version,'BUILD_RUN_ID':'123','GITHUB_REPOSITORY':repository,'BETA_VERSION':'1.2.3-beta.2'}
+            draft=root/'draft.md'
+            draft.write_text('# DSHark 1.2.3\n\n'+product+marker,encoding='utf-8')
+            self.assertEqual(run('render-release-notes.py','--check',draft,env=env).returncode,0)
+            self.assertNotEqual(run('render-release-notes.py','--check',draft,env={**env,'BETA_VERSION':'1.2.3-beta.3'}).returncode,0)
+            for channel,tag in [('stable','v'+version),('beta',beta_tag)]:
+                with self.subTest(channel=channel):
+                    output=root/channel
+                    result=run('render-release-notes.py',source,output,env={**env,'CHANNEL':channel,'RELEASE_TAG':tag})
+                    self.assertEqual(result.returncode,0,result.stderr)
+                    body=output.read_text(encoding='utf-8')
+                    self.assertIn(product,body+'\n')
+                    if channel=='stable':
+                        self.assertEqual(body,notes.replace(marker,""))
+                    else:
+                        self.assertTrue(body.startswith('DSHark 1.2.3 Beta 2 (verified candidate build 123).\n\n'))
+                        self.assertNotIn(stable_url,body)
+                        self.assertIn(f'https://github.com/{repository}/releases/download/{beta_tag}/{names[0]}',body)
+                        self.assertIn(f'https://github.com/{repository}/releases/download/{beta_tag}/SHA256SUMS.txt',body)
+            self.assertEqual(source.read_text(encoding='utf-8'),notes)
+            for invalid in [product,notes.replace(marker,""),notes.replace(marker,"<!-- candidate: 1.2.3-beta.1 -->"),notes.replace(product,'Verified build.'),notes.replace('SHA256SUMS.txt','wrong'),notes+notes]:
+                source.write_text(invalid,encoding='utf-8')
+                for channel,tag in [('stable','v'+version),('beta',beta_tag)]:
+                    rejected=run('render-release-notes.py',source,root/'invalid',env={**env,'CHANNEL':channel,'RELEASE_TAG':tag})
+                    self.assertEqual(rejected.returncode,1)
+
     def test_promotion_requires_identical_bytes(self):
         with tempfile.TemporaryDirectory() as d:
             root=pathlib.Path(d)/'inputs';root.mkdir()

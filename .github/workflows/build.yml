@@ -75,7 +75,12 @@ jobs:
           private-key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
           revision: ${{ inputs.revision }}
       - name: Require versioned product release notes
+        env:
+          BETA_VERSION: ${{ steps.ref.outputs.beta_version }}
         run: |
+          if [[ -n "$BETA_VERSION" ]]; then
+            python3 .github/scripts/render-release-notes.py --check source/RELEASE_NOTES.md
+          fi
           node source/app/scripts/release-notes.mjs --check-notes "$VERSION" source/RELEASE_NOTES.md > "$RUNNER_TEMP/release-notes-preflight.log" 2>&1 ||
             { echo "::error::Candidate requires versioned English product release notes"; exit 1; }
   image:
