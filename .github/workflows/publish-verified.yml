@@ -99,6 +99,9 @@ jobs:
             jq -se --arg tag "$tag" 'all(.[][]; .tag_name != $tag)' >/dev/null
           stable=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
           printf 'RELEASE_TAG=%s\nPREVIOUS_STABLE=%s\n' "$tag" "$stable" >> "$GITHUB_ENV"
+      - name: Render verified Beta and Stable release notes
+        if: ${{ inputs.channel != 'hotfix' }}
+        run: python3 .github/scripts/render-release-notes.py verified/notes.md release-notes.md
       - name: Publish exact verified assets without rebuilding
         if: ${{ !inputs.verify_only }}
         env:
@@ -113,9 +116,9 @@ jobs:
             rm verified/latest.yml verified/latest-linux.yml
             gh release create "$tag" --draft --prerelease --latest=false --target "$GITHUB_SHA" --title "DSHark $VERSION $CHANNEL" --notes-file hotfix-notes.md verified/*
           elif [[ $CHANNEL == beta ]]; then
-            gh release create "$tag" --draft --prerelease --latest=false --target "$GITHUB_SHA" --title "DSHark $BETA_VERSION" --notes "Verified Beta build $BUILD_RUN_ID." verified/*
+            gh release create "$tag" --draft --prerelease --latest=false --target "$GITHUB_SHA" --title "DSHark $BETA_VERSION" --notes-file release-notes.md verified/*
           else
-            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "DSHark $VERSION" --notes-file notes.md verified/*
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "DSHark $VERSION" --notes-file release-notes.md verified/*
           fi
           id=$(gh release view "$tag" --json databaseId --jq .databaseId)
           gh api "repos/$GITHUB_REPOSITORY/releases/$id/assets?per_page=100" > assets.json
@@ -128,6 +131,10 @@ jobs:
               with f.open('rb') as stream: digest='sha256:'+hashlib.file_digest(stream,'sha256').hexdigest()
               assert assets[f.name]['digest']==digest and assets[f.name]['size']==f.stat().st_size
           PY
+          if [[ $CHANNEL != hotfix ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/releases/$id" |
+              jq -e --rawfile notes release-notes.md '(.body | rtrimstr("\n")) == ($notes | rtrimstr("\n"))' >/dev/null
+          fi
           if [[ $CHANNEL == stable ]]; then
             gh release edit "$tag" --draft=false --latest
             test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$tag"
