@@ -12,7 +12,7 @@ on:
         required: true
         type: string
       candidate_ref:
-        description: Immutable Beta or hotfix ref (release/VERSION-beta.N or release/VERSION-hotfix.N)
+        description: Pinned Beta or hotfix ref (release/VERSION-beta.N or release/VERSION-hotfix.N)
         required: true
         type: string
 permissions: {}
