@@ -49,9 +49,12 @@ jobs:
           }
           foreach ($n in 'dsh-cua-animations','dsh-app-cast') {
             @("call `"$vs\VC\Auxiliary\Build\vcvarsall.bat`" x64 || exit /b 1", "call npm.cmd --prefix app/node_modules/@deepseek-ai/$n run build:native -- --arch x64") | Set-Content helper.cmd -Encoding ascii
+            if ($n -eq 'dsh-app-cast') { $env:_CL_ = '/std:c++20' }
             cmd /d /c call helper.cmd *> helper.log
             if ($LASTEXITCODE) {
               $codes = [regex]::Matches((Get-Content helper.log -Raw),'\b(?:NU|MSB|NETSDK|CS|LNK|C|RC)\d{4}\b').Value | Sort-Object -Unique
+              $header = [regex]::Matches((Get-Content helper.log -Raw),'[a-zA-Z0-9_.-]+\(\d+(?:,\d+)?\): error C2338').Value | Sort-Object -Unique
+              Write-Host "Compiler assertion location $header"
               throw "Public helper $n failed $codes"
             }
           }
