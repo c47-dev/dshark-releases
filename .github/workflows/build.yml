@@ -223,8 +223,26 @@ jobs:
           JS
           fi
           cd app
-          npm run dist -- -c.publish.provider=generic -c.publish.url=https://github.com/c47-dev/dshark-releases/releases/latest/download > "$RUNNER_TEMP/desktop-build.log" 2>&1 ||
-            { echo "::error::Desktop packaging failed"; exit 1; }
+          package_desktop() {
+            if [[ $RUNNER_OS == Windows ]]; then
+              local vs
+              vs=$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | tr -d '\r') || return 1
+              [[ -n $vs ]] || return 1
+              printf 'call "%s\\VC\\Auxiliary\\Build\\vcvarsall.bat" x64 || exit /b 1\r\n' "$vs" > "$RUNNER_TEMP/package.cmd" || return 1
+              printf 'call npm.cmd run dist -- %s\r\n' "$*" >> "$RUNNER_TEMP/package.cmd" || return 1
+              MSYS2_ARG_CONV_EXCL='*' cmd.exe /d /c call "$(cygpath -w "$RUNNER_TEMP/package.cmd")"
+            else
+              npm run dist -- "$@"
+            fi
+          }
+          package_desktop -c.publish.provider=generic -c.publish.url=https://github.com/c47-dev/dshark-releases/releases/latest/download > "$RUNNER_TEMP/desktop-build.log" 2>&1 || {
+            log="$RUNNER_TEMP/desktop-build.log"
+            if grep -q 'electron-builder  version' "$log"; then echo "::error::Installer assembly failed"
+            elif grep -q 'build:native' "$log"; then echo "::error::Native helper build failed"
+            elif grep -q 'shared-texture' "$log"; then echo "::error::Shared texture build failed"
+            else echo "::error::Desktop packaging failed"; fi
+            exit 1
+          }
           mkdir -p ../../installers ../../update-metadata
           cd dist-pack
           case "$RUNNER_LABEL" in
