@@ -46,7 +46,18 @@ $after=@(Get-ChildItem -LiteralPath $root -File -Recurse)
 Write-Host "After rollback: $($after.Count)"
 if ($files.Count -ne $after.Count) { throw 'Rollback lost files' }
 if ($scenario -eq 'names') {
-  foreach ($file in $long) { Rename-Item -LiteralPath $file.FullName -NewName ([Guid]::NewGuid().ToString('N')) }
+  $kit="$root\resources\app.asar.unpacked\node_modules\@deepseek-ai\libreoffice-kit"
+  $nested="$kit\node_modules\@deepseek-ai\libreoffice-kit-win32-x64"
+  [IO.Directory]::Move($nested,'C:\excluded-engine')
+  $env:ELECTRON_RUN_AS_NODE='1'
+  & "$root\DSHark.exe" -e "const {createRequire}=require('node:module');const r=createRequire(process.argv[1]);const p=r.resolve('@deepseek-ai/libreoffice-kit-win32-x64/package.json');console.log(p,r(p).version);if(r(p).version!=='0.2.3')process.exit(1)" "$kit\lib\index.js"
+  if ($LASTEXITCODE -ne 0) { throw 'engine' }
+  Remove-Item Env:ELECTRON_RUN_AS_NODE
+  $one=$long | Sort-Object { $_.FullName.Length } -Descending | Select-Object -First 1
+  New-Item -ItemType Directory -Path $one.DirectoryName -Force | Out-Null
+  [IO.File]::WriteAllText($one.FullName,'same path')
+  Uninstall 2
+  Rename-Item -LiteralPath $one.FullName -NewName 'short.patch'
   Uninstall 0
 } else {
   $env:TMP=$env:TEMP=$env:USERPROFILE
