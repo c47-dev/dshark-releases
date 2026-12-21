@@ -27,22 +27,15 @@ $env:TMP=$env:TEMP='C:\ds-tmp'
 New-Item -ItemType Directory $env:TEMP -Force | Out-Null
 Install $old "/S /D=$root"
 if ((Version $root) -ne '0.0.12-beta.4') {throw 'baseline'}
-if ($scenario -eq 'recovery') {
-  $lock=[IO.File]::OpenRead("$root\resources\app.asar")
-  try {
-    try { [IO.Directory]::Move($root,"$root-bak") } catch { Write-Host "Move failed $($_.Exception.GetBaseException().Message)" }
-    if (Test-Path "$root-bak") { [IO.Directory]::Move("$root-bak",$root); throw 'fixture did not block rename' }
-    cmd.exe /d /c .github\scripts\DSHark-Beta5.cmd
-    if ($LASTEXITCODE -ne 0) {throw 'recovery'}
-    if ((Version $root) -ne '0.0.12-beta.4') {throw 'baseline modified'}
-    if ((Version "$env:LOCALAPPDATA\DSHark-B5") -ne '0.0.12-beta.5') {throw 'wrong recovered version'}
-  } finally { $lock.Dispose() }
-} else {
-  if ($scenario -eq 'normal') {
-    $env:TMP=$env:TEMP='C:\'+('t'*29)
-    New-Item -ItemType Directory $env:TEMP -Force | Out-Null
-  }
-  Write-Host "TEMP length=$($env:TEMP.Length) root length=$($root.Length)"
-  Install $new '--updated /S'
-  if ((Version $root) -ne '0.0.12-beta.5') {throw 'upgrade'}
+$env:TMP=$env:TEMP='C:\'+('t'*29)
+New-Item -ItemType Directory $env:TEMP -Force | Out-Null
+$side="$env:LOCALAPPDATA\DSHark-B5"
+if ($scenario -eq 'both') {
+  cmd.exe /d /c .github\scripts\DSHark-Beta5.cmd
+  if ($LASTEXITCODE -ne 0 -or (Version $side) -ne '0.0.12-beta.5') {throw 'fixture'}
 }
+cmd.exe /d /c .github\scripts\DSHark-InPlace.cmd
+if ($LASTEXITCODE -ne 0 -or (Version $root) -ne '0.0.12-beta.5') {throw 'upgrade'}
+if (Test-Path $side) {throw 'duplicate'}
+if (Test-Path (Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'DSHark Beta 5.lnk')) {throw 'stale shortcut'}
+if ($env:TEMP.Length -ne 32) {throw 'TEMP leaked'}
