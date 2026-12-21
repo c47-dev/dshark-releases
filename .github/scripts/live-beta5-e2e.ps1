@@ -166,7 +166,12 @@ try {
   if (!(Test-Path -LiteralPath $packagedCua)) { throw 'Installed Beta 4 native CUA package metadata is missing' }
   $cuaVersion = (Get-Content -LiteralPath $packagedCua -Raw | ConvertFrom-Json).version
   if ($cuaVersion -ne '0.28.0') { throw "Unexpected packaged CUA driver version $cuaVersion" }
-  npm install --prefix $cuaHome --no-save --ignore-scripts "@trycua/cua-driver@$cuaVersion"
+  New-Item -ItemType Directory -Path $cuaHome -Force | Out-Null
+  $cuaManifest = Join-Path $cuaHome 'package.json'
+  if (!(Test-Path -LiteralPath $cuaManifest)) { [IO.File]::WriteAllText($cuaManifest, '{}', (New-Object System.Text.UTF8Encoding($false))) }
+  $npmArguments = @('install', '--prefix', $cuaHome, '--no-save', '--ignore-scripts', "@trycua/cua-driver@$cuaVersion")
+  if ($scenario -eq 'long-temp-excluded-engine') { $npmArguments += '@electron/asar@3.4.1' }
+  & npm @npmArguments
   if ($LASTEXITCODE -ne 0) { throw 'Could not provision the matching native CUA driver outside the install root' }
   $runnerCua = Join-Path $cuaHome 'node_modules\@trycua\cua-driver\dist\index.js'
   if (!(Test-Path -LiteralPath $runnerCua)) { throw 'Runner-side native CUA driver install is incomplete' }
@@ -177,11 +182,10 @@ try {
     $original = Join-Path $root 'resources\node_modules\@deepseek-ai\libreoffice-kit-win32-x64'
     if (!(Test-Path -LiteralPath $duplicate -PathType Container)) { throw 'Beta 4 duplicate LibreOffice engine directory is missing' }
     if (!(Test-Path -LiteralPath $original -PathType Container)) { throw 'Beta 4 original LibreOffice engine directory is missing' }
-    $excluded = 'C:\excluded-engine'
-    if (Test-Path -LiteralPath $excluded) { throw 'Excluded-engine destination already exists on the fresh runner' }
-    Move-Item -LiteralPath $duplicate -Destination $excluded
-    if (!(Test-Path -LiteralPath $original -PathType Container) -or (Test-Path -LiteralPath $duplicate)) { throw 'Duplicate-engine setup did not preserve the original directory' }
-    Write-Host 'LIVE:fixture duplicate-engine=moved original-engine=present'
+    & node .github/scripts/live-repack.cjs $cuaManifest $root $testHome
+    if ($LASTEXITCODE -ne 0) { throw 'Could not rebuild the disposable Beta 4 archive without the duplicate engine' }
+    if (!(Test-Path -LiteralPath $original -PathType Container) -or (Test-Path -LiteralPath $duplicate)) { throw 'Archive repack did not preserve the original engine and remove only the duplicate' }
+    Write-Host 'LIVE:fixture duplicate-engine=removed asar-index=rebuilt original-engine=present'
   }
 
   $beforeTree = Get-Tree $root

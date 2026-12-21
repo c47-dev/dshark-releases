@@ -25,6 +25,9 @@ const wait = ms => delay(ms)
 const textOf = element => [element.role, element.label, element.value, element.valueDescription].filter(Boolean).join(' ')
 const labelOf = element => String(element.label ?? '').trim().replace(/^&/u, '').replace(/\s+/gu, ' ')
 const isButton = element => /button/iu.test(element.role ?? '') && typeof element.elementToken === 'string' && element.elementToken.length > 0
+const pageText = state => [state.treeMarkdown ?? '', ...(state.elements ?? []).map(textOf)].join(' ')
+const hasSettings = state => (state.elements ?? []).some(element => isButton(element) && labelOf(element) === 'Settings & Profile')
+const isAboutPage = state => /Version\s+0\.0\.12/iu.test(pageText(state)) && /Update/iu.test(pageText(state))
 
 function channel() {
   try { return JSON.parse(readFileSync(channelPath, 'utf8')) } catch { return undefined }
@@ -94,6 +97,23 @@ async function waitAnyWindow(timeoutMs, predicate = () => true) {
   throw new Error(`relaunched DSHark window timeout: ${last}`)
 }
 
+async function updateInstallerFailure() {
+  const setupText = []
+  try {
+    const visible = (await driver.listWindows({ onScreenOnly: true })).windows ?? []
+    for (const window of visible) {
+      if (!/DSHark|setup|install|uninstall/iu.test(window.title)) continue
+      try { setupText.push(`${window.title} ${pageText(await snapshot(window))}`) } catch {}
+    }
+  } catch {}
+  try { setupText.push(readFileSync(join(userData, 'logs', 'main.log'), 'utf8').slice(-64_000)) } catch {}
+  const detail = setupText.join(' ')
+  if (/failed to uninstall old application files\s*:\s*2/iu.test(detail) || /failed to uninstall old application files.{0,80}\b2\b/iu.test(detail)) {
+    return 'Setup reported failed to uninstall old application files: 2'
+  }
+  return undefined
+}
+
 async function waitButton(pid, matcher, timeoutMs, context) {
   return await waitWindow(pid, timeoutMs, state => (state.elements ?? []).some(element => isButton(element) && matcher(labelOf(element))))
     .then(current => ({ ...current, button: current.state.elements.find(element => isButton(element) && matcher(labelOf(element))) }))
@@ -136,8 +156,7 @@ function publicSafeSummary(config) {
 }
 
 async function main() {
-  const initial = await waitWindow(initialPid, 180_000, state => (state.elements ?? []).some(element =>
-    isButton(element) && labelOf(element) === 'Settings & Profile'))
+  const initial = await waitWindow(initialPid, 180_000, hasSettings)
   const beforeConfig = JSON.parse(readFileSync(configPath, 'utf8'))
   assert.equal(beforeConfig.betaVersion, '0.0.12-beta.4', 'initial app is not installed Beta 4')
   assert.equal(beforeConfig.desktopRuntime, 'native', 'initial app is not the native desktop build')
@@ -145,61 +164,65 @@ async function main() {
   console.log(`LIVE:ui beta4-window pid=${initial.window.pid} title=DSHark config=${publicSafeSummary(beforeConfig)}`)
   const current = await openAbout(initialPid)
   console.log('LIVE:ui channel=beta source=synthetic-user-profile')
-
-  const checkButton = current.state.elements.find(element => isButton(element) && /^Check for updates$/iu.test(labelOf(element)))
-  if (checkButton) {
-    let checkError
-    try { await click(current.window, checkButton) } catch (error) { checkError = error }
-    console.log(`LIVE:ui action=check-for-updates${checkError ? ' result=uncertain' : ' result=clicked'}`)
-  }
-
-  const downloadDeadline = Date.now() + 20 * 60_000
+  assert.equal(channel(), 'beta', 'About was opened without the preselected Beta channel')
+  let aboutWindow = current.window
+  const downloadDeadline = Date.now() + 5 * 60_000
   let lastDigest = ''
   let updateButton
   let updateWindow
   while (Date.now() < downloadDeadline) {
     if (installedVersion() === '0.0.12-beta.5') throw new Error('Beta 5 files changed before Update now was clicked')
-    const candidate = await waitWindow(initialPid, 5000).catch(() => undefined)
-    if (candidate) {
-      const digest = uiDigest(candidate.state)
+    let state
+    try { state = await snapshot(aboutWindow) } catch {
+      const fresh = await waitWindow(initialPid, 1500, isAboutPage).catch(() => undefined)
+      if (fresh) { aboutWindow = fresh.window; state = fresh.state }
+    }
+    if (state) {
+      const digest = uiDigest(state)
       if (digest !== lastDigest) {
         lastDigest = digest
         if (/update|downloading|version/iu.test(digest)) console.log(`LIVE:ui update-state ${digest}`)
       }
-      const available = (candidate.state.elements ?? []).find(element => isButton(element) && /^Update now$/iu.test(labelOf(element)))
-      if (available) { updateButton = available; updateWindow = candidate.window; break }
-      const errorState = (candidate.state.elements ?? []).map(textOf).join(' ')
+      const available = (state.elements ?? []).find(element => isButton(element) && /^Update now$/iu.test(labelOf(element)))
+      if (available) { updateButton = available; updateWindow = aboutWindow; break }
+      const errorState = pageText(state)
       if (/Could not check for updates|Update failed|Could not verify the update target/iu.test(errorState)) {
         console.log(`LIVE:ui update-error ${digest}`)
       }
     }
+    const installerFailure = await updateInstallerFailure()
+    if (installerFailure) throw new Error(installerFailure)
     await wait(1000)
   }
   assert.ok(updateButton, `Beta 5 did not reach the Update now state; last accessible UI=${lastDigest}`)
   const currentTree = await snapshot(updateWindow)
-  const currentText = [currentTree.treeMarkdown ?? '', ...(currentTree.elements ?? []).map(textOf)].join(' ')
+  const currentText = pageText(currentTree)
   assert.match(currentText, /0\.0\.12-beta\.5/iu, 'About does not show Beta 5 as the update target')
   console.log('LIVE:ui target=0.0.12-beta.5 action=Update now')
   try { await click(updateWindow, updateButton) } catch (error) { console.log(`LIVE:ui update-now-result=window-transition (${String(error.message).slice(0, 160)})`) }
 
-  const updateDeadline = Date.now() + 20 * 60_000
+  const updateWaitMs = scenario.startsWith('long-temp') ? 5 * 60_000 : 8 * 60_000
+  const updateDeadline = Date.now() + updateWaitMs
   while (Date.now() < updateDeadline && installedVersion() !== '0.0.12-beta.5') {
     const config = (() => { try { return JSON.parse(readFileSync(configPath, 'utf8')) } catch { return undefined } })()
     if (config?.betaVersion && config.betaVersion !== '0.0.12-beta.4') {
       console.log(`LIVE:ui release-config-transition=${publicSafeSummary(config)}`)
     }
+    const installerFailure = await updateInstallerFailure()
+    if (installerFailure) throw new Error(installerFailure)
     await wait(1000)
   }
   assert.equal(installedVersion(), '0.0.12-beta.5', `Update now did not install Beta 5; visible windows=${JSON.stringify((await driver.listWindows({ onScreenOnly: true })).windows?.filter(window => /DSHark|Setup|Uninstall/iu.test(window.title)).map(window => ({ pid: window.pid, title: window.title })) ?? [])}`)
   console.log(`LIVE:ui installed-after-update=${publicSafeSummary(JSON.parse(readFileSync(configPath, 'utf8')))}`)
 
-  let relaunched = await waitAnyWindow(90_000).catch(() => undefined)
+  const relaunchedReady = state => hasSettings(state)
+  let relaunched = await waitAnyWindow(90_000, relaunchedReady).catch(() => undefined)
   let relaunchMode = 'automatic'
   if (!relaunched) {
     relaunchMode = 'manual'
     console.log('LIVE:ui automatic-relaunch=not-observed action=launch-installed-beta5')
     spawn(exe, ['--force-renderer-accessibility=complete'], { stdio: 'ignore', windowsHide: false, detached: false })
-    relaunched = await waitAnyWindow(120_000)
+    relaunched = await waitAnyWindow(120_000, relaunchedReady)
   }
   const updatedPid = Number(relaunched.window.pid)
   let afterAbout = await openAbout(updatedPid)
