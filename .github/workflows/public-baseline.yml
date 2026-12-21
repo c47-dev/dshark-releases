@@ -1,0 +1,64 @@
+name: Public Windows baseline check
+on:
+  push:
+    branches: [qa/public-windows-baseline-6]
+permissions: {}
+jobs:
+  baseline:
+    runs-on: windows-2025
+    timeout-minutes: 14
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.21.0
+          package-manager-cache: false
+      - name: Verify public installer and original uninstall behavior
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          @'
+          const fs = require('node:fs')
+          const crypto = require('node:crypto')
+          const {spawnSync} = require('node:child_process')
+          const home = process.env.USERPROFILE
+          const dir = fs.mkdtempSync(home + '/qa-').replaceAll('/', '\\')
+          const app = dir + '\\' + 'app'.padEnd(35-dir.length,'x') + '\\DSHark'
+          const baseline = dir + '\\baseline.exe'
+          const rm = dir + '\\remove.exe'
+          function run(file,args) {
+            const result = spawnSync(file,args,{stdio:'ignore',timeout:240000,windowsVerbatimArguments:true,env:{...process.env,TMP:home,TEMP:home}})
+            console.log('exit',result.status)
+            return result.status
+          }
+          function verify() {
+            for (const name of ['DSHark.exe','Uninstall DSHark.exe','resources/app.asar','ffmpeg.dll']) {
+              if (!fs.existsSync(app+'/'+name)) throw Error('incomplete installation '+name)
+            }
+            const config=JSON.parse(fs.readFileSync(app+'/resources/release-config.json'))
+            if(config.betaVersion!=='0.0.12-beta.5') throw Error('wrong installation')
+          }
+          async function main(){
+            console.log('download',home.length,app.length)
+            const resp=await fetch('https://github.com/c47-dev/dshark-releases/releases/download/v0.0.12-beta.5/DSHark-0.0.12-win-x64.exe',{signal:AbortSignal.timeout(180000)})
+            console.log('response',resp.status)
+            await require('node:stream/promises').pipeline(resp.body,fs.createWriteStream(baseline,{flags:'wx'}))
+            const hash=crypto.createHash('sha256')
+            for await (const b of fs.createReadStream(baseline)) hash.update(b)
+            if(hash.digest('hex')!=='20df1cb69ecd09c85ea81a8b0a966204228e4afcfc27a0c2852992423756e975') throw Error('hash mismatch')
+            console.log('install')
+            if(run(baseline,['/S','/D='+app])!==0) throw Error('installer')
+            verify()
+            fs.copyFileSync(app+'/Uninstall DSHark.exe',rm)
+            console.log('locked rollback')
+            const child=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',"$f=[IO.File]::OpenRead($env:LOCK); try { $p=Start-Process $env:REMOVE -ArgumentList ('/S /KEEP_APP_DATA /currentuser --updated _?='+$env:ROOT) -PassThru; if(!$p.WaitForExit(150000)){exit 90}; if($null -eq $p.ExitCode){exit 91}; exit $p.ExitCode } finally { $f.Dispose() }"],{env:{...process.env,TMP:home,TEMP:home,LOCK:app+'/ffmpeg.dll',ROOT:app,REMOVE:rm},stdio:'ignore',timeout:180000})
+            console.log('locked exit',child.status)
+            verify()
+            console.log('unlocked retry')
+            if(run(rm,['/S','/KEEP_APP_DATA','/currentuser','--updated','_?='+app])!==0) throw Error('uninstaller')
+            if(fs.existsSync(app+'/DSHark.exe')) throw Error('still installed')
+            if(child.status!==2) throw Error('unexpected lock result')
+          }
+          main().catch(e=>{console.log('failed',e.name, e.code || 'validation');process.exitCode=1})
+          '@ | Set-Content -Encoding ASCII "$env:RUNNER_TEMP\check.cjs"
+          node "$env:RUNNER_TEMP\check.cjs"
+          exit $LASTEXITCODE
