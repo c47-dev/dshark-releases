@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
-import { basename, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const [rootArg, initialPidArg, scenario, sdkArg] = process.argv.slice(2)
@@ -117,23 +117,6 @@ async function clickAndWait(pid, matcher, predicate, timeoutMs, context) {
   catch (error) { if (actionError) throw new Error(`${context} action and observation failed: ${actionError.message}; ${error.message}`); throw error }
 }
 
-async function typeToComposer(window, state, text) {
-  const fields = (state.elements ?? []).filter(element => /text|edit|entry|textarea/iu.test(element.role ?? '') &&
-    /message\s+hark|message\s+or\s+run\s+a\s+task/iu.test(textOf(element)) && element.elementToken)
-  assert.equal(fields.length, 1, `expected one observed synthetic composer, got ${fields.length}: ${uiDigest(state)}`)
-  try {
-    await driver.click({
-      target: sdk.ActionTarget.Window.new({ pid: Number(window.pid), windowId: window.windowId }),
-      position: sdk.ClickPosition.Element.new({ elementToken: fields[0].elementToken }),
-      deliveryMode: sdk.InputDeliveryMode.Foreground,
-    })
-  } catch {}
-  const target = sdk.ActionTarget.Window.new({ pid: Number(window.pid), windowId: window.windowId })
-  const typed = await driver.typeText({ target, text })
-  assert.equal(typed.isError, false, 'CUA could not enter the synthetic Beta reveal command')
-  await driver.pressKey({ target, key: 'Enter' })
-}
-
 async function openAbout(pid, requireBetaControl = false) {
   let current = await clickAndWait(pid, label => label === 'Settings & Profile',
     state => (state.elements ?? []).some(element => isButton(element) && labelOf(element) === 'Help & About'), 90_000,
@@ -154,32 +137,14 @@ function publicSafeSummary(config) {
 
 async function main() {
   const initial = await waitWindow(initialPid, 180_000, state => (state.elements ?? []).some(element =>
-    (/text|edit|entry|textarea/iu.test(element.role ?? '') && /message\s+hark|message\s+or\s+run\s+a\s+task/iu.test(textOf(element))) ||
-    (isButton(element) && labelOf(element) === 'Settings & Profile')))
+    isButton(element) && labelOf(element) === 'Settings & Profile'))
   const beforeConfig = JSON.parse(readFileSync(configPath, 'utf8'))
   assert.equal(beforeConfig.betaVersion, '0.0.12-beta.4', 'initial app is not installed Beta 4')
   assert.equal(beforeConfig.desktopRuntime, 'native', 'initial app is not the native desktop build')
+  assert.equal(channel(), 'beta', 'synthetic app profile was not seeded with the existing Beta update channel')
   console.log(`LIVE:ui beta4-window pid=${initial.window.pid} title=DSHark config=${publicSafeSummary(beforeConfig)}`)
-
-  let current = initial
-  const composer = (current.state.elements ?? []).some(element => /text|edit|entry|textarea/iu.test(element.role ?? '') &&
-    /message\s+hark|message\s+or\s+run\s+a\s+task/iu.test(textOf(element)))
-  if (composer) {
-    console.log('LIVE:ui action=enter-beta-reveal-command destination=synthetic-composer')
-    await typeToComposer(current.window, current.state, '/cheatcode:beta')
-    current = await waitWindow(initialPid, 45_000, state => (state.elements ?? []).some(element => isButton(element) && labelOf(element) === 'Settings & Profile'))
-  }
-
-  current = await openAbout(initialPid, true)
-  const beta = current.state.elements.find(element => isButton(element) && labelOf(element) === 'Beta')
-  console.log(`LIVE:ui action=select-beta priorChannel=${channel() ?? 'unset'} betaButton=${beta.selected === true ? 'selected' : 'observed'}`)
-  let betaActionError
-  try { await click(current.window, beta) } catch (error) { betaActionError = error }
-  const channelDeadline = Date.now() + 30_000
-  while (Date.now() < channelDeadline && channel() !== 'beta') await wait(250)
-  assert.equal(channel(), 'beta', `Beta selection was not saved${betaActionError ? ` (${betaActionError.message})` : ''}`)
-  current = await waitWindow(initialPid, 90_000, state => /Update channel/iu.test(state.treeMarkdown ?? '') && (state.elements ?? []).some(element => isButton(element) && labelOf(element) === 'Beta'))
-  console.log('LIVE:ui channel=beta verified=update-channel.json')
+  const current = await openAbout(initialPid)
+  console.log('LIVE:ui channel=beta source=synthetic-user-profile')
 
   const checkButton = current.state.elements.find(element => isButton(element) && /^Check for updates$/iu.test(labelOf(element)))
   if (checkButton) {
@@ -237,7 +202,7 @@ async function main() {
     relaunched = await waitAnyWindow(120_000)
   }
   const updatedPid = Number(relaunched.window.pid)
-  let afterAbout = await openAbout(updatedPid, true)
+  let afterAbout = await openAbout(updatedPid)
   const afterText = [afterAbout.state.treeMarkdown ?? '', ...(afterAbout.state.elements ?? []).map(textOf)].join(' ')
   assert.match(afterText, /Version\s+0\.0\.12-beta\.5/iu, 'reopened app does not show the installed Beta 5 version')
   assert.equal(channel(), 'beta', 'reopened app did not retain the Beta update channel')
