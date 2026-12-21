@@ -28,6 +28,9 @@ const isButton = element => /button/iu.test(element.role ?? '') && typeof elemen
 const pageText = state => [state.treeMarkdown ?? '', ...(state.elements ?? []).map(textOf)].join(' ')
 const hasSettings = state => (state.elements ?? []).some(element => isButton(element) && labelOf(element) === 'Settings & Profile')
 const isAboutPage = state => /Version\s+0\.0\.12/iu.test(pageText(state)) && /Update/iu.test(pageText(state))
+const processRunning = pid => {
+  try { process.kill(pid, 0); return true } catch (error) { return error?.code === 'EPERM' }
+}
 
 function channel() {
   try { return JSON.parse(readFileSync(channelPath, 'utf8')) } catch { return undefined }
@@ -198,8 +201,30 @@ async function main() {
   const currentTree = await snapshot(updateWindow)
   const currentText = pageText(currentTree)
   assert.match(currentText, /0\.0\.12-beta\.5/iu, 'About does not show Beta 5 as the update target')
+  const freshUpdateButton = (currentTree.elements ?? []).find(element => isButton(element) && /^Update now$/iu.test(labelOf(element)))
+  assert.ok(freshUpdateButton, `Update now button disappeared before click: ${uiDigest(currentTree)}`)
   console.log('LIVE:ui target=0.0.12-beta.5 action=Update now')
-  try { await click(updateWindow, updateButton) } catch (error) { console.log(`LIVE:ui update-now-result=window-transition (${String(error.message).slice(0, 160)})`) }
+  let updateAction
+  try { updateAction = await click(updateWindow, freshUpdateButton) }
+  catch (error) { console.log(`LIVE:ui update-now-result=window-transition (${String(error.message).slice(0, 160)})`) }
+  console.log(`LIVE:ui update-now-action isError=${Boolean(updateAction?.isError)}`)
+  const pidExitDeadline = Date.now() + 30_000
+  while (Date.now() < pidExitDeadline && processRunning(initialPid)) await wait(500)
+  if (!processRunning(initialPid)) {
+    console.log('LIVE:ui beta4-pid=exited-within-30s')
+  } else {
+    let retryState
+    try { retryState = await snapshot(updateWindow) } catch {}
+    const retryButton = (retryState?.elements ?? []).find(element => isButton(element) && /^Update now$/iu.test(labelOf(element)))
+    if (retryButton && /0\.0\.12-beta\.5/iu.test(pageText(retryState))) {
+      console.log('LIVE:ui beta4-pid=still-running same-target-button=true action=fresh-retry')
+      const retryAction = await click(updateWindow, retryButton)
+      if (retryAction?.isError) throw new Error(`Fresh Update now retry failed: ${String(retryAction.error ?? retryAction.message ?? 'isError=true').slice(0, 160)}`)
+      console.log(`LIVE:ui update-now-retry isError=${Boolean(retryAction?.isError)}`)
+    } else {
+      console.log('LIVE:ui beta4-pid=still-running same-target-button=false action=retry-skipped')
+    }
+  }
 
   const updateWaitMs = scenario.startsWith('long-temp') ? 5 * 60_000 : 8 * 60_000
   const updateDeadline = Date.now() + updateWaitMs
