@@ -261,7 +261,38 @@ jobs:
           if [[ $RUNNER_OS != macOS ]]; then
             for f in "${updates[@]}"; do test -s "$f"; cp "$f" ../../../update-metadata/; done
           fi
-          node ../scripts/native-artifact-manifest.mjs write ../../../installers "$REVISION" > "$RUNNER_TEMP/native-artifact.log" 2>&1 || { echo "::error::Native artifact manifest rejected"; exit 1; }
+          node ../scripts/native-artifact-manifest.mjs write ../../../installers "$REVISION" > "$RUNNER_TEMP/native-artifact.log" 2>&1 || {
+            echo "::error::Native artifact manifest rejected"
+            if [[ "$RUNNER_OS" == Windows && -f "${GITHUB_STEP_SUMMARY:-}" ]]; then
+              while IFS= read -r line; do
+                case "$line" in
+                  'WINDOWS_UPGRADE_FAILED stage=prepare') echo '::error::Windows upgrade stage prepare' ;;
+                  'WINDOWS_UPGRADE_FAILED stage=download') echo '::error::Windows upgrade stage download' ;;
+                  'WINDOWS_UPGRADE_FAILED stage=checksum') echo '::error::Windows upgrade stage checksum' ;;
+                  'WINDOWS_UPGRADE_FAILED stage=baseline-install') echo '::error::Windows upgrade stage baseline-install' ;;
+                  'WINDOWS_UPGRADE_FAILED stage=baseline-identity') echo '::error::Windows upgrade stage baseline-identity' ;;
+                  'WINDOWS_UPGRADE_FAILED stage=locked-setup') echo '::error::Windows upgrade stage locked-setup' ;;
+                  'WINDOWS_UPGRADE_FAILED stage=locked-timeout') echo '::error::Windows upgrade stage locked-timeout' ;;
+                  'WINDOWS_UPGRADE_FAILED stage=locked-no-exit-code') echo '::error::Windows upgrade stage locked-no-exit-code' ;;
+                  'WINDOWS_UPGRADE_FAILED stage=locked-wrong-exit-code') echo '::error::Windows upgrade stage locked-wrong-exit-code' ;;
+                  'WINDOWS_UPGRADE_FAILED stage=rollback') echo '::error::Windows upgrade stage rollback' ;;
+                  'WINDOWS_UPGRADE_FAILED stage=retry') echo '::error::Windows upgrade stage retry' ;;
+                  'WINDOWS_UPGRADE_FAILED stage=installed-identity') echo '::error::Windows upgrade stage installed-identity' ;;
+                  'WINDOWS_UPGRADE_FAILED stage=payload') echo '::error::Windows upgrade stage payload' ;;
+                  'WINDOWS_UPGRADE_FAILED stage=host') echo '::error::Windows upgrade stage host' ;;
+                  'WINDOWS_UPGRADE_FAILED stage=uninstall') echo '::error::Windows upgrade stage uninstall' ;;
+                  'WINDOWS_UPGRADE_FAILED stage=cleanup') echo '::error::Windows upgrade stage cleanup' ;;
+                  'WINDOWS_UPGRADE_FAILED stage=installer-integrity') echo '::error::Windows upgrade stage installer-integrity' ;;
+                  'WINDOWS_UPGRADE_FAILED stage=installed-exe') echo '::error::Windows upgrade stage installed-exe' ;;
+                  'WINDOWS_UPGRADE_FAILED stage=installed-asar') echo '::error::Windows upgrade stage installed-asar' ;;
+                  'WINDOWS_UPGRADE_FAILED stage=duplicate-office') echo '::error::Windows upgrade stage duplicate-office' ;;
+                  'WINDOWS_UPGRADE_FAILED stage=missing-office') echo '::error::Windows upgrade stage missing-office' ;;
+                  'WINDOWS_UPGRADE_FAILED stage=unknown') echo '::error::Windows upgrade stage unknown' ;;
+                esac
+              done < "$GITHUB_STEP_SUMMARY"
+            fi
+            exit 1
+          }
       - name: Exercise the update button in the built browser
         if: runner.os == 'Linux'
         working-directory: source/app
