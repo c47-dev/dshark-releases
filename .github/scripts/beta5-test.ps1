@@ -30,12 +30,32 @@ if ((Version $root) -ne '0.0.12-beta.4') {throw 'baseline'}
 $env:TMP=$env:TEMP='C:\'+('t'*29)
 New-Item -ItemType Directory $env:TEMP -Force | Out-Null
 $side="$env:LOCALAPPDATA\DSHark-B5"
-if ($scenario -eq 'both') {
-  cmd.exe /d /c .github\scripts\DSHark-Beta5.cmd
-  if ($LASTEXITCODE -ne 0 -or (Version $side) -ne '0.0.12-beta.5') {throw 'fixture'}
+cmd.exe /d /c .github\scripts\DSHark-Beta5.cmd
+if ($LASTEXITCODE -ne 0 -or (Version $side) -ne '0.0.12-beta.5') {throw 'fixture'}
+$held=if ($scenario -eq 'rollback') { 'resources\app.asar' } else { 'ffmpeg.dll' }
+$before=(Get-FileHash "$root\DSHark.exe").Hash
+$lock=[IO.File]::OpenRead("$root\$held")
+try {
+  try { [IO.Directory]::Move($root,"$root-bak") } catch { Write-Host "Fixture: $($_.Exception.GetBaseException().Message)" }
+  if (Test-Path "$root-bak") { throw 'expected locked root' }
+  if ($scenario -eq 'nsis') {
+    $env:TMP=$env:TEMP=$env:USERPROFILE
+    $p=Start-Process $new -ArgumentList '--updated /S' -PassThru
+    if (!$p.WaitForExit(180000)) { throw 'NSIS stalled with unchanged file locked' }
+    Write-Host "Short temp with lock exit=$($p.ExitCode)"
+    if ((Version $root) -ne '0.0.12-beta.4') { throw 'did not reproduce stale version' }
+    if ($p.ExitCode -eq 0) { Write-Host 'Installer reported success without changing the version' }
+  }
+  cmd.exe /d /c .github\scripts\DSHark-Patch.cmd
+  if ($scenario -eq 'rollback') {
+    if ($LASTEXITCODE -eq 0 -or (Get-FileHash "$root\DSHark.exe").Hash -ne $before -or (Version $root) -ne '0.0.12-beta.4' -or !(Test-Path $side)) {throw 'rollback'}
+    Write-Host 'Rollback verified'
+  } elseif ($LASTEXITCODE -ne 0) {throw 'patch failed'}
+} finally { $lock.Dispose() }
+if ($scenario -eq 'rollback') {
+  cmd.exe /d /c .github\scripts\DSHark-Patch.cmd
+  if ($LASTEXITCODE -ne 0) {throw 'retry'}
 }
-cmd.exe /d /c .github\scripts\DSHark-InPlace.cmd
-if ($LASTEXITCODE -ne 0 -or (Version $root) -ne '0.0.12-beta.5') {throw 'upgrade'}
+if ((Version $root) -ne '0.0.12-beta.5') {throw 'stale original'}
 if (Test-Path $side) {throw 'duplicate'}
 if (Test-Path (Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'DSHark Beta 5.lnk')) {throw 'stale shortcut'}
-if ($env:TEMP.Length -ne 32) {throw 'TEMP leaked'}
