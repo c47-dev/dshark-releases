@@ -1,0 +1,19 @@
+name: Beta 5 Windows recovery
+on:
+  push:
+    branches: [qa/windows-beta5-recovery]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [normal, short, recovery]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - shell: powershell
+        run: ./.github/scripts/beta5-test.ps1 ${{ matrix.scenario }}
