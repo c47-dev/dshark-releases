@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
-import { spawn } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -140,15 +139,19 @@ async function confirmInstallPrompt(pid, timeoutMs = 0) {
   throw new Error(`Install confirmation did not dismiss the exact Beta 5 dialog${action?.isError ? ': CUA action returned isError=true' : actionError ? `: ${actionError}` : ''}`)
 }
 
-async function waitForAppExitOrRetry(pid) {
+async function waitForAppExitOrRetry(pid, confirmationDispatched = false) {
   const exitDeadline = Date.now() + 30_000
   while (Date.now() < exitDeadline && processRunning(pid)) {
-    await confirmInstallPrompt(pid, 250)
+    if (await confirmInstallPrompt(pid, 250)) confirmationDispatched = true
     if (!processRunning(pid)) break
     await wait(250)
   }
   if (!processRunning(pid)) {
     console.log('LIVE:ui beta4-pid=exited-within-30s')
+    return
+  }
+  if (confirmationDispatched) {
+    console.log('LIVE:ui beta4-pid=still-running after=install-confirmation action=retry-skipped')
     return
   }
 
@@ -287,7 +290,7 @@ async function main() {
     console.log(`LIVE:ui update-now-action isError=${Boolean(updateAction?.isError)}${updateActionError ? ` toolError=${updateActionError}` : ''}`)
     promptConfirmed = await confirmInstallPrompt(initialPid, 5_000)
   }
-  if (updateButton || promptConfirmed) await waitForAppExitOrRetry(initialPid)
+  if (updateButton || promptConfirmed) await waitForAppExitOrRetry(initialPid, promptConfirmed)
 
   const updateWaitMs = scenario.startsWith('long-temp') ? 5 * 60_000 : 8 * 60_000
   const updateDeadline = Date.now() + updateWaitMs
@@ -304,20 +307,17 @@ async function main() {
   console.log(`LIVE:ui installed-after-update=${publicSafeSummary(JSON.parse(readFileSync(configPath, 'utf8')))}`)
 
   const relaunchedReady = state => hasSettings(state)
-  let relaunched = await waitAnyWindow(90_000, relaunchedReady).catch(() => undefined)
-  let relaunchMode = 'automatic'
-  if (!relaunched) {
-    relaunchMode = 'manual'
-    console.log('LIVE:ui automatic-relaunch=not-observed action=launch-installed-beta5')
-    spawn(exe, ['--force-renderer-accessibility=complete'], { stdio: 'ignore', windowsHide: false, detached: false })
-    relaunched = await waitAnyWindow(120_000, relaunchedReady)
-  }
+  const relaunched = await waitAnyWindow(120_000, relaunchedReady)
   const updatedPid = Number(relaunched.window.pid)
-  let afterAbout = await openAbout(updatedPid)
-  const afterText = [afterAbout.state.treeMarkdown ?? '', ...(afterAbout.state.elements ?? []).map(textOf)].join(' ')
+  assert.notEqual(updatedPid, initialPid, 'Beta 5 relaunch reused the original Beta 4 PID')
+  await openAbout(updatedPid)
+  const afterAbout = await waitWindow(updatedPid, 90_000, state =>
+    /Version\s+0\.0\.12-beta\.5/iu.test(pageText(state)) && /Up to date/iu.test(pageText(state)))
+  const afterText = pageText(afterAbout.state)
   assert.match(afterText, /Version\s+0\.0\.12-beta\.5/iu, 'reopened app does not show the installed Beta 5 version')
+  assert.match(afterText, /Up to date/iu, 'reopened app does not report the Beta channel as current')
   assert.equal(channel(), 'beta', 'reopened app did not retain the Beta update channel')
-  console.log(`LIVE:ui post-relaunch=verified mode=${relaunchMode} pid=${updatedPid} version=0.0.12-beta.5 channel=beta`)
+  console.log(`LIVE:ui post-relaunch=verified mode=automatic pid=${updatedPid} version=0.0.12-beta.5 status=up-to-date channel=beta`)
 }
 
 try {

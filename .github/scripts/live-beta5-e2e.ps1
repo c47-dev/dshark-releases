@@ -4,18 +4,21 @@ $ProgressPreference = 'SilentlyContinue'
 $scenario = $env:LIVE_SCENARIO
 $installerHash4 = '0d239952e51359a863a19f634b53b5d87f0dcb97458d4d07e62680267d83cdec'
 $installerHash5 = '20df1cb69ecd09c85ea81a8b0a966204228e4afcfc27a0c2852992423756e975'
+$beta5Commit = '7cd18943562e3a4c19dd0faa8e552ce6e9c52839'
+$beta5ExeHash = '9853301576827edc5d8fdf127ae2709638ae353c103eda5f642ed7733c6df5b5'
+$beta5AsarHash = 'bc4a7091863bd2bb35d5ddc57f127f6b1a953d99f0999bd2084d3a8509a565b6'
 $root = 'C:\' + ('d' * 33) + '\DSHark'
 $temp = if ($env:LIVE_TEMP_LENGTH -eq 'long') { 'C:\' + ('t' * 29) } else { 'C:\t' }
 $testHome = 'C:\dshark-qa-live'
-$shellData = Join-Path $testHome 'shell'
+$appData = $env:APPDATA
+$shellData = Join-Path $appData 'dshark'
 $dataDir = Join-Path $testHome 'data'
 $workspace = Join-Path $testHome 'workspace'
-$appData = Join-Path $testHome 'AppData\Roaming'
-$localAppData = Join-Path $testHome 'AppData\Local'
 $beta4File = Join-Path $env:RUNNER_TEMP 'live-beta4.exe'
 $cuaHome = Join-Path $env:RUNNER_TEMP 'live-cua'
 $beforeTree = @()
 $liveApp = $null
+$uiText = ''
 
 function Write-Config($label, $dir) {
   $config = Get-Content -LiteralPath (Join-Path $dir 'resources\release-config.json') -Raw | ConvertFrom-Json
@@ -103,7 +106,8 @@ public static class LiveRestartManager {
     $blockers = [LiveRestartManager]::Find($files)
     if ($blockers.Count -eq 0) { Write-Host 'LIVE:lock-blockers count=0' }
     else { foreach ($blocker in $blockers) { Write-Host "LIVE:lock-blocker $blocker" } }
-  } catch { Write-Host 'LIVE:lock-blockers query=failed' }
+    return $blockers.Count
+  } catch { Write-Host 'LIVE:lock-blockers query=failed'; return -1 }
 }
 
 function Write-UpdateLog($path) {
@@ -122,15 +126,12 @@ try {
   if ($scenario -notin @('short-temp', 'long-temp', 'long-temp-excluded-engine')) { throw 'Unexpected scenario' }
   if (Test-Path -LiteralPath $root) { throw 'Install path already exists on the supposedly fresh runner' }
   if (Test-Path -LiteralPath $temp) { throw 'TEMP path already exists on the supposedly fresh runner' }
+  if (Test-Path -LiteralPath $shellData) { throw 'Default DSHark userData already exists on the supposedly fresh runner' }
   if ($root.Length -ne 43) { throw "Install path length mismatch: $($root.Length)" }
   if ($env:LIVE_TEMP_LENGTH -eq 'long' -and $temp.Length -ne 32) { throw "Long TEMP length mismatch: $($temp.Length)" }
-  New-Item -ItemType Directory -Path $temp,$shellData,$dataDir,$workspace,$appData,$localAppData -Force | Out-Null
+  New-Item -ItemType Directory -Path $temp,$shellData,$dataDir,$workspace -Force | Out-Null
   $env:TEMP = $temp
   $env:TMP = $temp
-  $env:USERPROFILE = $testHome
-  $env:HOME = $testHome
-  $env:APPDATA = $appData
-  $env:LOCALAPPDATA = $localAppData
   Remove-Item Env:DSHARK_HOME -ErrorAction SilentlyContinue
   Remove-Item Env:DSH_HOME -ErrorAction SilentlyContinue
   Remove-Item Env:DSHARK_UPDATE_URL -ErrorAction SilentlyContinue
@@ -138,7 +139,7 @@ try {
   $locations = [ordered]@{ dataDir = $dataDir; workspace = $workspace }
   [IO.File]::WriteAllText((Join-Path $shellData 'locations.json'), ($locations | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false)))
   [IO.File]::WriteAllText((Join-Path $shellData 'update-channel.json'), '"beta"', (New-Object System.Text.UTF8Encoding($false)))
-  Write-Host "LIVE:setup scenario=$scenario tempLength=$($temp.Length) installLength=$($root.Length) tempVolume=C installVolume=C syntheticProfile=true dsharkHome=unset channel=beta"
+  Write-Host "LIVE:setup scenario=$scenario tempLength=$($temp.Length) installLength=$($root.Length) tempVolume=C installVolume=C profile=runner-default-userData synthetic=true dsharkHome=unset channel=beta"
 
   $releaseList = Invoke-RestMethod -Uri 'https://api.github.com/repos/c47-dev/dshark-releases/releases?per_page=100' -Headers @{ Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28' } -TimeoutSec 30
   $betaTags = @($releaseList | Where-Object { $_.draft -eq $false -and $_.prerelease -eq $true -and $_.tag_name -match '^v(\d+)\.(\d+)\.(\d+)-beta\.(\d+)$' } | ForEach-Object {
@@ -195,12 +196,28 @@ try {
   $env:DSH_TELEMETRY_DISABLED = '1'
   $liveApp = Start-Process -FilePath (Join-Path $root 'DSHark.exe') -ArgumentList '--force-renderer-accessibility=complete' -PassThru
   Write-Host "LIVE:launch-beta4 pid=$($liveApp.Id)"
-  & node .github/scripts/live-beta5-ui.mjs $root $liveApp.Id $scenario $runnerCua
+  $uiOutput = @(& node .github/scripts/live-beta5-ui.mjs $root $liveApp.Id $scenario $runnerCua)
   $uiExit = $LASTEXITCODE
-  if ($uiExit -ne 0) { throw "CUA GUI update flow failed with exit code $uiExit" }
+  $uiText = $uiOutput -join [Environment]::NewLine
+  foreach ($line in $uiOutput) { Write-Host $line }
+  if ($uiExit -ne 0) {
+    $uiFailure = [regex]::Match($uiText, 'LIVE:ui-failure scenario=[^ ]+ reason=(?<reason>[^\r\n]+)')
+    if ($uiFailure.Success) { throw $uiFailure.Groups['reason'].Value }
+    throw "CUA GUI update flow failed with exit code $uiExit"
+  }
+  $relaunchMatch = [regex]::Match($uiText, 'LIVE:ui post-relaunch=verified .*?pid=(\d+)')
+  if (!$relaunchMatch.Success) { throw 'CUA did not report the automatic Beta 5 relaunch PID' }
+  $updatedPid = [int]$relaunchMatch.Groups[1].Value
+  if ($updatedPid -eq $liveApp.Id) { throw 'Updater reused the Beta 4 PID instead of launching the updated application' }
 
   $config5 = Write-Config 'after' $root
   if ($config5.betaVersion -ne '0.0.12-beta.5') { throw 'Installed release-config did not advance to Beta 5' }
+  if ($config5.releaseCommit -ne $beta5Commit) { throw 'Installed Beta 5 release-config commit differs from the signed-off target' }
+  $actualExeHash = (Get-FileHash -LiteralPath (Join-Path $root 'DSHark.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+  $actualAsarHash = (Get-FileHash -LiteralPath (Join-Path $root 'resources\app.asar') -Algorithm SHA256).Hash.ToLowerInvariant()
+  Write-Host "LIVE:binary-validation releaseCommit=$($config5.releaseCommit) exeSha256=$actualExeHash appAsarSha256=$actualAsarHash"
+  if ($actualExeHash -ne $beta5ExeHash) { throw 'Installed DSHark.exe hash differs from signed-off Beta 5' }
+  if ($actualAsarHash -ne $beta5AsarHash) { throw 'Installed app.asar hash differs from signed-off Beta 5' }
   $afterTree = Get-Tree $root
   $added = @(Compare-Object -ReferenceObject $beforeTree -DifferenceObject $afterTree | Where-Object SideIndicator -eq '=>' | Select-Object -ExpandProperty InputObject)
   $removed = @(Compare-Object -ReferenceObject $beforeTree -DifferenceObject $afterTree | Where-Object SideIndicator -eq '<=' | Select-Object -ExpandProperty InputObject)
@@ -208,16 +225,22 @@ try {
   foreach ($entry in ($added | Select-Object -First 80)) { Write-Host "LIVE:tree-added $entry" }
   foreach ($entry in ($removed | Select-Object -First 80)) { Write-Host "LIVE:tree-removed $entry" }
   $processes = Write-ProcessState 'after-relaunch'
-  if (!($processes | Where-Object { $_.exe -eq 'DSHark.exe' })) { throw 'Updated DSHark.exe is not running after the CUA relaunch check' }
+  $relaunchProcess = @($processes | Where-Object { $_.pid -eq $updatedPid -and $_.exe -eq 'DSHark.exe' })
+  if (!$relaunchProcess) { throw 'CUA-confirmed Beta 5 PID is not running from the install root after relaunch' }
+  Write-Host "LIVE:relaunch-process pid=$updatedPid installRoot=$root exe=DSHark.exe"
   $channelFile = Join-Path $shellData 'update-channel.json'
   if (!(Test-Path -LiteralPath $channelFile) -or (Get-Content -LiteralPath $channelFile -Raw | ConvertFrom-Json) -ne 'beta') { throw 'Beta channel selection was not saved in the synthetic app profile' }
   Write-Host "LIVE:channel-file value=beta"
   Write-UpdateLog (Join-Path $shellData 'logs\main.log')
   Write-Host "LIVE:PASS scenario=$scenario beta4=launched beta5=installed app=running channel=beta"
 } catch {
-  Write-Host "LIVE:FAIL scenario=$scenario reason=$($_.Exception.Message)"
+  $failureMessage = $_.Exception.Message
+  Write-Host "LIVE:FAIL scenario=$scenario reason=$failureMessage"
+  $failureConfig = $null
+  $processes = @()
+  $lockBlockerCount = -1
   if (Test-Path -LiteralPath $root) {
-    try { Write-Config 'failure' $root | Out-Null } catch {}
+    try { $failureConfig = Write-Config 'failure' $root } catch {}
     if ($beforeTree.Count) {
       $currentTree = Get-Tree $root
       $added = @(Compare-Object -ReferenceObject $beforeTree -DifferenceObject $currentTree | Where-Object SideIndicator -eq '=>' | Select-Object -ExpandProperty InputObject)
@@ -226,9 +249,19 @@ try {
       foreach ($entry in ($added | Select-Object -First 80)) { Write-Host "LIVE:tree-added $entry" }
       foreach ($entry in ($removed | Select-Object -First 80)) { Write-Host "LIVE:tree-removed $entry" }
     }
-    Write-ProcessState 'failure' | Out-Null
-    Write-LockBlockers $root
+    $processes = @(Write-ProcessState 'failure')
+    $lockBlockerCount = Write-LockBlockers $root
     Write-UpdateLog (Join-Path $shellData 'logs\main.log')
+  }
+  $uiFailureReason = [regex]::Match($uiText, 'LIVE:ui-failure scenario=[^ ]+ reason=(?<reason>[^\r\n]+)')
+  $dialogConfirmed = $uiText -match 'LIVE:ui install-dialog-confirm dispatch=verified prompt=closed'
+  $beta4PidExited = $uiText -match 'LIVE:ui beta4-pid=exited-within-30s'
+  if ($scenario -eq 'long-temp' -and $uiFailureReason.Success -and $uiFailureReason.Groups['reason'].Value -eq 'Setup reported failed to uninstall old application files: 2' -and $dialogConfirmed -and $beta4PidExited) {
+    if (!$failureConfig -or $failureConfig.betaVersion -ne '0.0.12-beta.4') { throw 'Negative control did not leave Beta 4 release-config installed' }
+    if ($processes.Count -ne 0) { throw 'Negative control left a process running from the install root' }
+    if ($lockBlockerCount -ne 0) { throw 'Negative control still has Restart Manager lock blockers' }
+    Write-Host 'LIVE:EXPECTED-NEGATIVE scenario=long-temp result=uninstall-code-2 betaVersion=0.0.12-beta.4 dialogConfirmed=true appExited=true installRootProcesses=0 lockBlockers=0'
+    exit 0
   }
   exit 1
 }
