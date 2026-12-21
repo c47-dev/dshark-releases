@@ -1,0 +1,39 @@
+name: Beta 5 Windows live update
+on:
+  push:
+    branches: [qa/windows-beta5-recovery]
+    paths:
+      - '.github/workflows/beta5-live.yml'
+      - '.github/scripts/live-*'
+permissions:
+  contents: read
+jobs:
+  live-update:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - scenario: short-temp
+            temp_length: short
+            exclude_duplicate_engine: false
+          - scenario: long-temp
+            temp_length: long
+            exclude_duplicate_engine: false
+          - scenario: long-temp-excluded-engine
+            temp_length: long
+            exclude_duplicate_engine: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: {node-version: 24.21.0}
+      - name: Install Beta 4 and use the live Beta channel updater
+        shell: powershell
+        env:
+          LIVE_SCENARIO: ${{ matrix.scenario }}
+          LIVE_TEMP_LENGTH: ${{ matrix.temp_length }}
+          LIVE_EXCLUDE_DUPLICATE_ENGINE: ${{ matrix.exclude_duplicate_engine }}
+        run: ./.github/scripts/live-beta5-e2e.ps1

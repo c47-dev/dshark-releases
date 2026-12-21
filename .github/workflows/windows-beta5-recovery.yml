@@ -2,6 +2,9 @@ name: Beta 5 Windows recovery
 on:
   push:
     branches: [qa/windows-beta5-recovery]
+    paths:
+      - '.github/scripts/beta5-test.ps1'
+      - '.github/scripts/DSHark-*.cmd'
 permissions:
   contents: read
 jobs:
