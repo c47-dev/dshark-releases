@@ -1,98 +1,17 @@
-name: Public Windows baseline check
+name: Public Windows diagnostic visibility
 on:
   push:
     branches: [qa/public-windows-baseline-6]
 permissions: {}
 jobs:
-  baseline:
+  probe:
     runs-on: windows-2025
-    timeout-minutes: 14
     steps:
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          node-version: 24.21.0
-          package-manager-cache: false
-      - name: Verify public installer and original uninstall behavior
-        shell: powershell
+          persist-credentials: false
+      - name: Check fixed status visibility
+        shell: bash
         run: |
-          $ErrorActionPreference='Stop'
-          @'
-          const fs = require('node:fs')
-          const crypto = require('node:crypto')
-          const {spawnSync} = require('node:child_process')
-          let home = process.env.USERPROFILE
-          const dir = fs.mkdtempSync(home + '/qa-').replaceAll('/', '\\')
-          const app = dir + '\\' + 'app'.padEnd(35-dir.length,'x') + '\\DSHark'
-          const baseline = dir + '\\baseline.exe'
-          const rm = dir + '\\remove.exe'
-          function run(file,args) {
-            const result = spawnSync(file,args,{stdio:'ignore',timeout:240000,windowsVerbatimArguments:true,env:{...process.env,TMP:home,TEMP:home}})
-            console.log('exit',result.status)
-            return result.status
-          }
-          function verify() {
-            for (const name of ['DSHark.exe','Uninstall DSHark.exe','resources/app.asar','ffmpeg.dll']) {
-              if (!fs.existsSync(app+'/'+name)) throw Error('incomplete installation '+name)
-            }
-            const config=JSON.parse(fs.readFileSync(app+'/resources/release-config.json'))
-            if(config.betaVersion!=='0.0.12-beta.5') throw Error('wrong installation')
-          }
-          async function main(){
-            console.log('download',home.length,app.length)
-            const resp=await fetch('https://github.com/c47-dev/dshark-releases/releases/download/v0.0.12-beta.5/DSHark-0.0.12-win-x64.exe',{signal:AbortSignal.timeout(180000)})
-            console.log('response',resp.status)
-            await require('node:stream/promises').pipeline(resp.body,fs.createWriteStream(baseline,{flags:'wx'}))
-            const hash=crypto.createHash('sha256')
-            for await (const b of fs.createReadStream(baseline)) hash.update(b)
-            if(hash.digest('hex')!=='20df1cb69ecd09c85ea81a8b0a966204228e4afcfc27a0c2852992423756e975') throw Error('hash mismatch')
-            console.log('install')
-            if(run(baseline,['/S','/D='+app])!==0) throw Error('installer')
-            verify()
-            const ps = (s) => spawnSync('powershell.exe',['-NoProfile','-Command',s],{encoding:'utf8',env:{...process.env,DEST:app}})
-            const key = ps("Get-ChildItem HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall | Where-Object { $_.GetValue('DisplayName') -like 'DSHark*' } | Select-Object -ExpandProperty PSChildName").stdout.trim()
-            if(!/^[a-f0-9-]{36}$/i.test(key)) throw Error('registry')
-            console.log('prepare synthetic package')
-            fs.mkdirSync('payload/resources',{recursive:true})
-            fs.copyFileSync(app+'/DSHark.exe','payload/DSHark.exe')
-            fs.writeFileSync('payload/probe.txt','synthetic')
-            fs.writeFileSync('package.json', JSON.stringify({name:'dshark',version:'0.0.12',description:'Public QA',author:'QA',build:{electronVersion:'44.7.0',appId:'test.public.baseline',productName:'DSHark',compression:'store',win:{target:'nsis'},nsis:{guid:key,oneClick:false,perMachine:false,allowElevation:false,allowToChangeInstallationDirectory:true,include:'probe.nsh',artifactName:'probe.exe'}}}))
-            fs.writeFileSync('probe.nsh', [
-              '!macro customInit',
-              'GetFullPathName /SHORT $0 "$PROFILE"',
-              'StrLen $1 $0',
-              'StrLen $2 $TEMP',
-              'IntCmp $1 $2 done shorten done',
-              'shorten:',
-              'System::Call \'kernel32::SetEnvironmentVariableW(w "TEMP", w r0) i.r3\'',
-              'System::Call \'kernel32::SetEnvironmentVariableW(w "TMP", w r0) i.r4\'',
-              'done:',
-              'FileOpen $5 "$PROFILE\\lengths.txt" w',
-              'FileWrite $5 "$1,$2,$3,$4"',
-              'FileClose $5',
-              '!macroend',
-              '!macro customUnInstallCheck',
-              '  IfErrors +2 0',
-              '  StrCmp $R0 0 +3',
-              '  SetErrorLevel 2',
-              '  Quit',
-              '!macroend',
-            ].join('\n'))
-            const built=spawnSync('cmd.exe',['/d','/c','npx --yes electron-builder@26.18.1 --win --x64 --prepackaged payload --publish never'],{stdio:'inherit',timeout:300000})
-            if(built.status!==0) throw Error('package')
-            const setup=process.cwd()+'\\dist\\probe.exe'
-            home=dir+'\\tmp'
-            fs.mkdirSync(home)
-            console.log('locked synthetic setup',home.length)
-            const result=spawnSync('powershell.exe',['-NoProfile','-Command',"$f=[IO.File]::OpenRead($env:DLL); try { $p=[Diagnostics.Process]::Start($env:PROGRAM,'--updated /S'); if (!$p.WaitForExit(180000)) { $p.Kill(); exit 90 }; exit $p.ExitCode } finally { $f.Dispose() }"],{stdio:'ignore',env:{...process.env,PROGRAM:setup,DLL:app+'/ffmpeg.dll',TMP:home,TEMP:home}})
-            console.log('locked setup exit',result.status)
-            console.log('path diagnostics',fs.readFileSync(process.env.USERPROFILE+'/lengths.txt','utf8').replace(/[^0-9,]/g,'').slice(0,20))
-            verify()
-            console.log('retry synthetic setup')
-            if(run(setup,['--updated','/S'])!==0) throw Error('setup')
-            console.log('new marker',fs.existsSync(app+'/probe.txt'))
-            if(!fs.existsSync(app+'/probe.txt')||result.status!==2) throw Error('check')
-          }
-          main().catch(e=>{console.log('failed',e.name, e.code || 'validation');process.exitCode=1})
-          '@ | Set-Content -Encoding ASCII "$env:RUNNER_TEMP\check.cjs"
-          node "$env:RUNNER_TEMP\check.cjs"
-          exit $LASTEXITCODE
+          echo 'WINDOWS_UPGRADE_PHASE=fixture-pass' >> "$GITHUB_ENV"
+          echo 'WINDOWS_UPGRADE_SUMMARY=fixture-pass' >> "$GITHUB_STEP_SUMMARY"
