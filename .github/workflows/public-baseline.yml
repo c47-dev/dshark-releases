@@ -20,7 +20,7 @@ jobs:
           const fs = require('node:fs')
           const crypto = require('node:crypto')
           const {spawnSync} = require('node:child_process')
-          const home = process.env.USERPROFILE
+          let home = process.env.USERPROFILE
           const dir = fs.mkdtempSync(home + '/qa-').replaceAll('/', '\\')
           const app = dir + '\\' + 'app'.padEnd(35-dir.length,'x') + '\\DSHark'
           const baseline = dir + '\\baseline.exe'
@@ -57,7 +57,21 @@ jobs:
             fs.writeFileSync('payload/probe.txt','synthetic')
             fs.writeFileSync('package.json', JSON.stringify({name:'dshark',version:'0.0.12',description:'Public QA',author:'QA',build:{electronVersion:'44.7.0',appId:'test.public.baseline',productName:'DSHark',compression:'store',win:{target:'nsis'},nsis:{guid:key,oneClick:false,perMachine:false,allowElevation:false,allowToChangeInstallationDirectory:true,include:'probe.nsh',artifactName:'probe.exe'}}}))
             fs.writeFileSync('probe.nsh', [
+              '!macro customInit',
+              'GetFullPathName /SHORT $0 "$PROFILE"',
+              'StrLen $1 $0',
+              'StrLen $2 $TEMP',
+              'IntCmp $1 $2 done shorten done',
+              'shorten:',
+              'System::Call \'kernel32::SetEnvironmentVariableW(w "TEMP", w r0) i.r3\'',
+              'System::Call \'kernel32::SetEnvironmentVariableW(w "TMP", w r0) i.r4\'',
+              'done:',
+              'FileOpen $5 "$PROFILE\\lengths.txt" w',
+              'FileWrite $5 "$1,$2,$3,$4"',
+              'FileClose $5',
+              '!macroend',
               '!macro customUnInstallCheck',
+              '  IfErrors +2 0',
               '  StrCmp $R0 0 +3',
               '  SetErrorLevel 2',
               '  Quit',
@@ -66,9 +80,12 @@ jobs:
             const built=spawnSync('cmd.exe',['/d','/c','npx --yes electron-builder@26.18.1 --win --x64 --prepackaged payload --publish never'],{stdio:'inherit',timeout:300000})
             if(built.status!==0) throw Error('package')
             const setup=process.cwd()+'\\dist\\probe.exe'
-            console.log('locked synthetic setup')
+            home=dir+'\\tmp'
+            fs.mkdirSync(home)
+            console.log('locked synthetic setup',home.length)
             const result=spawnSync('powershell.exe',['-NoProfile','-Command',"$f=[IO.File]::OpenRead($env:DLL); try { $p=[Diagnostics.Process]::Start($env:PROGRAM,'--updated /S'); if (!$p.WaitForExit(180000)) { $p.Kill(); exit 90 }; exit $p.ExitCode } finally { $f.Dispose() }"],{stdio:'ignore',env:{...process.env,PROGRAM:setup,DLL:app+'/ffmpeg.dll',TMP:home,TEMP:home}})
             console.log('locked setup exit',result.status)
+            console.log('path diagnostics',fs.readFileSync(process.env.USERPROFILE+'/lengths.txt','utf8').replace(/[^0-9,]/g,'').slice(0,20))
             verify()
             console.log('retry synthetic setup')
             if(run(setup,['--updated','/S'])!==0) throw Error('setup')
