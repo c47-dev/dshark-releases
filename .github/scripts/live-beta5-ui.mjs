@@ -28,6 +28,7 @@ const isButton = element => /button/iu.test(element.role ?? '') && typeof elemen
 const pageText = state => [state.treeMarkdown ?? '', ...(state.elements ?? []).map(textOf)].join(' ')
 const hasSettings = state => (state.elements ?? []).some(element => isButton(element) && labelOf(element) === 'Settings & Profile')
 const isAboutPage = state => /Version\s+0\.0\.12/iu.test(pageText(state)) && /Update/iu.test(pageText(state))
+const installPromptText = 'Install DSHark 0.0.12-beta.5 on this instance?'
 const processRunning = pid => {
   try { process.kill(pid, 0); return true } catch (error) { return error?.code === 'EPERM' }
 }
@@ -98,6 +99,75 @@ async function waitAnyWindow(timeoutMs, predicate = () => true) {
     await wait(500)
   }
   throw new Error(`relaunched DSHark window timeout: ${last}`)
+}
+
+async function findInstallPrompt(pid) {
+  for (const window of await windows(pid).catch(() => [])) {
+    try {
+      const state = await snapshot(window)
+      if (!pageText(state).includes(installPromptText)) continue
+      const okButton = (state.elements ?? []).find(element => isButton(element) && labelOf(element) === 'OK')
+      return { window, state, okButton }
+    } catch {}
+  }
+  return undefined
+}
+
+async function confirmInstallPrompt(pid, timeoutMs = 0) {
+  const deadline = Date.now() + timeoutMs
+  let prompt
+  do {
+    prompt = await findInstallPrompt(pid)
+    if (prompt?.okButton) break
+    if (Date.now() >= deadline) return false
+    await wait(250)
+  } while (Date.now() < deadline)
+  if (!prompt?.okButton) return false
+
+  console.log(`LIVE:ui install-dialog target=${installPromptText} action=OK role=${prompt.okButton.role}`)
+  let action
+  let actionError
+  try { action = await click(prompt.window, prompt.okButton) }
+  catch (error) { actionError = String(error?.message ?? error).slice(0, 160) }
+  const confirmDeadline = Date.now() + 5_000
+  while (Date.now() < confirmDeadline) {
+    if (!(await findInstallPrompt(pid))) {
+      console.log(`LIVE:ui install-dialog-confirm dispatch=verified prompt=closed isError=${Boolean(action?.isError)}${actionError ? ` toolError=${actionError}` : ''}`)
+      return true
+    }
+    await wait(250)
+  }
+  throw new Error(`Install confirmation did not dismiss the exact Beta 5 dialog${action?.isError ? ': CUA action returned isError=true' : actionError ? `: ${actionError}` : ''}`)
+}
+
+async function waitForAppExitOrRetry(pid) {
+  const exitDeadline = Date.now() + 30_000
+  while (Date.now() < exitDeadline && processRunning(pid)) {
+    await confirmInstallPrompt(pid, 250)
+    if (!processRunning(pid)) break
+    await wait(250)
+  }
+  if (!processRunning(pid)) {
+    console.log('LIVE:ui beta4-pid=exited-within-30s')
+    return
+  }
+
+  const sameScreen = await waitWindow(pid, 1_000, state =>
+    isAboutPage(state) && /0\.0\.12-beta\.5/iu.test(pageText(state)) &&
+    (state.elements ?? []).some(element => isButton(element) && /^Update now$/iu.test(labelOf(element))))
+    .catch(() => undefined)
+  const retryButton = sameScreen?.state.elements.find(element => isButton(element) && /^Update now$/iu.test(labelOf(element)))
+  if (!sameScreen || !retryButton) {
+    console.log('LIVE:ui beta4-pid=still-running same-target-button=false action=retry-skipped')
+    return
+  }
+  console.log('LIVE:ui beta4-pid=still-running same-target-button=true action=fresh-retry')
+  let retryAction
+  let retryError
+  try { retryAction = await click(sameScreen.window, retryButton) }
+  catch (error) { retryError = String(error?.message ?? error).slice(0, 160) }
+  console.log(`LIVE:ui update-now-retry isError=${Boolean(retryAction?.isError)}${retryError ? ` toolError=${retryError}` : ''}`)
+  await confirmInstallPrompt(pid, 5_000)
 }
 
 async function updateInstallerFailure() {
@@ -173,8 +243,13 @@ async function main() {
   let lastDigest = ''
   let updateButton
   let updateWindow
+  let promptConfirmed = false
   while (Date.now() < downloadDeadline) {
     if (installedVersion() === '0.0.12-beta.5') throw new Error('Beta 5 files changed before Update now was clicked')
+    if (await findInstallPrompt(initialPid)) {
+      promptConfirmed = await confirmInstallPrompt(initialPid, 5_000)
+      if (promptConfirmed) break
+    }
     let state
     try { state = await snapshot(aboutWindow) } catch {
       const fresh = await waitWindow(initialPid, 1500, isAboutPage).catch(() => undefined)
@@ -197,34 +272,22 @@ async function main() {
     if (installerFailure) throw new Error(installerFailure)
     await wait(1000)
   }
-  assert.ok(updateButton, `Beta 5 did not reach the Update now state; last accessible UI=${lastDigest}`)
-  const currentTree = await snapshot(updateWindow)
-  const currentText = pageText(currentTree)
-  assert.match(currentText, /0\.0\.12-beta\.5/iu, 'About does not show Beta 5 as the update target')
-  const freshUpdateButton = (currentTree.elements ?? []).find(element => isButton(element) && /^Update now$/iu.test(labelOf(element)))
-  assert.ok(freshUpdateButton, `Update now button disappeared before click: ${uiDigest(currentTree)}`)
-  console.log('LIVE:ui target=0.0.12-beta.5 action=Update now')
+  if (!updateButton && !promptConfirmed) throw new Error(`Beta 5 did not reach Update now or its exact install confirmation; last accessible UI=${lastDigest}`)
   let updateAction
-  try { updateAction = await click(updateWindow, freshUpdateButton) }
-  catch (error) { console.log(`LIVE:ui update-now-result=window-transition (${String(error.message).slice(0, 160)})`) }
-  console.log(`LIVE:ui update-now-action isError=${Boolean(updateAction?.isError)}`)
-  const pidExitDeadline = Date.now() + 30_000
-  while (Date.now() < pidExitDeadline && processRunning(initialPid)) await wait(500)
-  if (!processRunning(initialPid)) {
-    console.log('LIVE:ui beta4-pid=exited-within-30s')
-  } else {
-    let retryState
-    try { retryState = await snapshot(updateWindow) } catch {}
-    const retryButton = (retryState?.elements ?? []).find(element => isButton(element) && /^Update now$/iu.test(labelOf(element)))
-    if (retryButton && /0\.0\.12-beta\.5/iu.test(pageText(retryState))) {
-      console.log('LIVE:ui beta4-pid=still-running same-target-button=true action=fresh-retry')
-      const retryAction = await click(updateWindow, retryButton)
-      if (retryAction?.isError) throw new Error(`Fresh Update now retry failed: ${String(retryAction.error ?? retryAction.message ?? 'isError=true').slice(0, 160)}`)
-      console.log(`LIVE:ui update-now-retry isError=${Boolean(retryAction?.isError)}`)
-    } else {
-      console.log('LIVE:ui beta4-pid=still-running same-target-button=false action=retry-skipped')
-    }
+  let updateActionError
+  if (updateButton) {
+    const currentTree = await snapshot(updateWindow)
+    const currentText = pageText(currentTree)
+    assert.match(currentText, /0\.0\.12-beta\.5/iu, 'About does not show Beta 5 as the update target')
+    const freshUpdateButton = (currentTree.elements ?? []).find(element => isButton(element) && /^Update now$/iu.test(labelOf(element)))
+    assert.ok(freshUpdateButton, `Update now button disappeared before click: ${uiDigest(currentTree)}`)
+    console.log('LIVE:ui target=0.0.12-beta.5 action=Update now')
+    try { updateAction = await click(updateWindow, freshUpdateButton) }
+    catch (error) { updateActionError = String(error?.message ?? error).slice(0, 160) }
+    console.log(`LIVE:ui update-now-action isError=${Boolean(updateAction?.isError)}${updateActionError ? ` toolError=${updateActionError}` : ''}`)
+    promptConfirmed = await confirmInstallPrompt(initialPid, 5_000)
   }
+  if (updateButton || promptConfirmed) await waitForAppExitOrRetry(initialPid)
 
   const updateWaitMs = scenario.startsWith('long-temp') ? 5 * 60_000 : 8 * 60_000
   const updateDeadline = Date.now() + updateWaitMs
