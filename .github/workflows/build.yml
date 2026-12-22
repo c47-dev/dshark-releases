@@ -127,11 +127,38 @@ jobs:
           ARCH: ${{ matrix.arch }}
           REGISTRY_TOKEN: ${{ github.token }}
         run: |
-          echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin > "$RUNNER_TEMP/registry-login.log" 2>&1
-          docker push "$IMAGE:build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$ARCH" > "$RUNNER_TEMP/push-image.log" 2>&1
-          docker logout ghcr.io > /dev/null
+          set -euo pipefail
+          report_failure() {
+            local stage=$1 log=$2 reason=unknown
+            if grep -Eqi 'denied|unauthorized|forbidden|insufficient.scope|permission|status.*(401|403)' "$log"; then
+              reason=authorization
+            elif grep -Eqi 'rate.limit|too many requests|429' "$log"; then
+              reason=rate-limit
+            elif grep -Eqi 'no space left|quota exceeded' "$log"; then
+              reason=storage
+            elif grep -Eqi 'timeout|deadline exceeded|connection|TLS|EOF|DNS|no such host' "$log"; then
+              reason=network
+            elif grep -Eqi '50[0234]|service unavailable|bad gateway' "$log"; then
+              reason=registry
+            fi
+            echo "::warning::Registry $stage failed ($reason)"
+            [[ "$reason" != authorization && "$reason" != storage ]]
+          }
+          tag="$IMAGE:build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$ARCH"
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          for attempt in 1 2 3; do
+            if ! printf '%s\n' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin > "$RUNNER_TEMP/registry-login.log" 2>&1; then
+              report_failure login "$RUNNER_TEMP/registry-login.log" || exit 1
+            elif docker push "$tag" > "$RUNNER_TEMP/push-image.log" 2>&1; then
+              break
+            else
+              report_failure push "$RUNNER_TEMP/push-image.log" || exit 1
+            fi
+            if (( attempt == 3 )); then echo '::error::Registry retry limit reached'; exit 1; fi
+            sleep "$((attempt * 30))"
+          done
           digest=$(sed -nE 's/.*digest: (sha256:[a-f0-9]{64}).*/\1/p' "$RUNNER_TEMP/push-image.log" | tail -1)
-          [[ $digest =~ ^sha256:[a-f0-9]{64}$ ]]
+          [[ $digest =~ ^sha256:[a-f0-9]{64}$ ]] || { echo '::error::Registry push returned no valid digest'; exit 1; }
           mkdir image-receipt
           printf '%s\n' "$IMAGE@$digest" > "image-receipt/$ARCH.txt"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
