@@ -276,7 +276,18 @@ jobs:
                   'WINDOWS_UPGRADE_FAILED stage=locked-no-exit-code') echo '::error::Windows upgrade stage locked-no-exit-code' ;;
                   'WINDOWS_UPGRADE_FAILED stage=locked-wrong-exit-code') echo '::error::Windows upgrade stage locked-wrong-exit-code' ;;
                   'WINDOWS_UPGRADE_FAILED stage=rollback') echo '::error::Windows upgrade stage rollback' ;;
-                  'WINDOWS_UPGRADE_FAILED stage=retry') echo '::error::Windows upgrade stage retry' ;;
+                  'WINDOWS_UPGRADE_FAILED stage=retry')
+                    log="$RUNNER_TEMP/native-artifact.log"
+                    if grep -Eq '^[[:space:]]*actual: 2,[[:space:]]*$' "$log"; then
+                      echo '::error::Windows retry exit 2'
+                    elif grep -Eq '^[[:space:]]*actual: 1,[[:space:]]*$' "$log"; then
+                      echo '::error::Windows retry exit 1'
+                    elif grep -q 'ETIMEDOUT' "$log"; then
+                      echo '::error::Windows retry timed out'
+                    else
+                      echo '::error::Windows retry exit unknown'
+                    fi
+                    ;;
                   'WINDOWS_UPGRADE_FAILED stage=installed-identity') echo '::error::Windows upgrade stage installed-identity' ;;
                   'WINDOWS_UPGRADE_FAILED stage=payload') echo '::error::Windows upgrade stage payload' ;;
                   'WINDOWS_UPGRADE_FAILED stage=host') echo '::error::Windows upgrade stage host' ;;
