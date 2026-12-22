@@ -280,6 +280,50 @@ jobs:
                     log="$RUNNER_TEMP/native-artifact.log"
                     if grep -Eq '^[[:space:]]*actual: 2,[[:space:]]*$' "$log"; then
                       echo '::error::Windows retry exit 2'
+                      # Compare the same failed installer on a clean synthetic baseline.
+                      # Never accept the result as a candidate, even on success.
+                      node --input-type=module <<'JS' || echo '::error::Windows control failed'
+          import {mkdtempSync,mkdirSync,createWriteStream,createReadStream,existsSync,rmSync,readFileSync,copyFileSync} from 'node:fs'
+          import {createHash} from 'node:crypto'
+          import {join,resolve} from 'node:path'
+          import {spawnSync} from 'node:child_process'
+          import {pipeline} from 'node:stream/promises'
+          async function control(){
+            if(process.platform!=='win32'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||process.env.VERSION!=='0.0.12')return
+            const profile=process.env.USERPROFILE
+            const dir=mkdtempSync(join(profile,'qa-'))
+            const baseline=join(dir,'old.exe'), root=join(dir,'appxx','DSHark'), temp=join(dir,'tmp')
+            const candidate=resolve('../../../installers/DSHark-0.0.12-win-x64.exe')
+            mkdirSync(temp)
+            const run=(file,args,scratch)=>spawnSync(file,args,{stdio:'ignore',timeout:360000,windowsVerbatimArguments:true,env:{...process.env,TMP:scratch,TEMP:scratch}}).status
+            try{
+              const r=await fetch('https://github.com/c47-dev/dshark-releases/releases/download/v0.0.12-beta.5/DSHark-0.0.12-win-x64.exe',{signal:AbortSignal.timeout(180000)})
+              if(!r.ok)throw Error()
+              await pipeline(r.body,createWriteStream(baseline,{flags:'wx'}))
+              const hash=createHash('sha256')
+              for await(const b of createReadStream(baseline))hash.update(b)
+              if(hash.digest('hex')!=='20df1cb69ecd09c85ea81a8b0a966204228e4afcfc27a0c2852992423756e975')throw Error()
+              const config=join(root,'resources/release-config.json')
+              const version=()=>JSON.parse(readFileSync(config,'utf8')).betaVersion
+              if(run(baseline,['/S','/D='+root],profile)!==0||version()!=='0.0.12-beta.5')throw Error()
+              console.log('Baseline control installed')
+              for(const scratch of [temp,profile]){
+                if(run(candidate,['--updated','/S'],scratch)===0){
+                  if(version()!==process.env.DSHARK_BETA_VERSION)throw Error()
+                  console.log(scratch===temp?'Clean long TEMP succeeded':'Short TEMP succeeded')
+                  return
+                }
+                console.log(scratch===temp?'Clean long TEMP rejected':'Short TEMP rejected')
+                if(!existsSync(config)){console.log('Baseline removed');return}
+                if(version()!=='0.0.12-beta.5')throw Error()
+              }
+              const copy=join(dir,'old-uninstaller.exe')
+              copyFileSync(join(root,'Uninstall DSHark.exe'),copy)
+              console.log(run(copy,['/S','/KEEP_APP_DATA','/currentuser','--updated','_?='+root],profile)===0?'Direct removal succeeded':'Direct removal rejected')
+            }finally{rmSync(dir,{recursive:true,force:true,maxRetries:3})}
+          }
+          await control().catch(()=>{console.log('Windows control unavailable'); process.exitCode=1})
+          JS
                     elif grep -Eq '^[[:space:]]*actual: 1,[[:space:]]*$' "$log"; then
                       echo '::error::Windows retry exit 1'
                     elif grep -q 'ETIMEDOUT' "$log"; then
