@@ -21,7 +21,7 @@ jobs:
           const crypto = require('node:crypto')
           const {spawnSync} = require('node:child_process')
           let home = process.env.USERPROFILE
-          const dir = fs.mkdtempSync(home + '/qa-').replaceAll('/', '\\')
+          const dir = fs.mkdtempSync(home + '/ds-').replaceAll('/', '\\')
           const app = dir + '\\' + 'app'.padEnd(35-dir.length,'x') + '\\DSHark'
           const baseline = dir + '\\baseline.exe'
           const rm = dir + '\\remove.exe'
@@ -85,6 +85,11 @@ jobs:
             const built=spawnSync('cmd.exe',['/d','/c','npx --yes electron-builder@26.18.1 --win --x64 --prepackaged payload --publish never'],{stdio:'inherit',timeout:300000})
             if(built.status!==0) throw Error('package')
             const setup=process.cwd()+'\\dist\\probe.exe'
+            fs.copyFileSync(app+'/Uninstall DSHark.exe',rm)
+            if(run(rm,['/S','/KEEP_APP_DATA','/currentuser','--updated','_?='+app])!==0)throw Error('remove')
+            console.log('repeat clean install')
+            if(run(baseline,['/S','/D='+app])!==0)throw Error('clean install')
+            verify()
             home=dir+'\\tmp'
             fs.mkdirSync(home)
             console.log('locked synthetic setup',home.length)
@@ -97,11 +102,18 @@ jobs:
             const retry=run(setup,['--updated','/S'])
             console.log('retry lengths',fs.readFileSync(process.env.USERPROFILE+'/lengths.txt','utf8').replace(/[^0-9,]/g,'').slice(0,20))
             if(retry!==0) console.log('retry old exit',parseInt(fs.readFileSync(process.env.USERPROFILE+'/result.txt','utf8')||'-1',10))
-            if(retry!==0) throw Error('setup')
+            if(retry!==0){
+              const profile=process.env.USERPROFILE
+              console.log('direct removal control')
+              home=profile
+              run(rm,['/S','/KEEP_APP_DATA','/currentuser','--updated','_?='+app])
+              throw Error('setup')
+            }
             console.log('new marker',fs.existsSync(app+'/probe.txt'))
             if(!fs.existsSync(app+'/probe.txt')||result.status!==2) throw Error('check')
           }
           main().catch(e=>{console.log('failed',e.name, e.code || 'validation');process.exitCode=1})
           '@ | Set-Content -Encoding ASCII "$env:RUNNER_TEMP\check.cjs"
-          node "$env:RUNNER_TEMP\check.cjs"
-          exit $LASTEXITCODE
+      - name: Run with Git Bash
+        shell: bash
+        run: node "$RUNNER_TEMP/check.cjs"
