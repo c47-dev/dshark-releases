@@ -48,7 +48,7 @@ jobs:
             if (require('node:crypto').createHash('sha256').update(fs.readFileSync(file)).digest('hex') !== hash) throw Error('Checksum mismatch')
             if (name.endsWith('.tgz')) {
               const member = {'dict.tgz':'cedict.json','ort.tgz':'dist/ort-wasm-simd-threaded.wasm','tok.tgz':'dist/tokenizers.min.mjs'}[name]
-              const read = cp.spawnSync('tar',['-xzOf',file,'package/'+member],{maxBuffer:64*1024*1024})
+              const read = cp.spawnSync('tar',['-xzOf',name,'package/'+member],{maxBuffer:64*1024*1024})
               console.log('Reader', read.status, read.stdout.length)
               if (read.status !== 0 || !read.stdout.length) process.exitCode=1
             }
