@@ -1,5 +1,9 @@
 # DSHark
 
+[![DSHark product tour preview](https://raw.githubusercontent.com/c47-dev/dshark-releases/f3c7555aec68f0f218af7811982b119251d73dc2/dshark-tour.webp)](https://cdn.jsdelivr.net/gh/c47-dev/dshark-releases@f3c7555aec68f0f218af7811982b119251d73dc2/dshark-tour.mp4)
+
+[▶ Watch the full tour](https://cdn.jsdelivr.net/gh/c47-dev/dshark-releases@f3c7555aec68f0f218af7811982b119251d73dc2/dshark-tour.mp4) · 1:36 · [Download MP4](https://raw.githubusercontent.com/c47-dev/dshark-releases/f3c7555aec68f0f218af7811982b119251d73dc2/dshark-tour.mp4)
+
 **One personal AI agent to remember the details. A team of AI agents to act on them.**
 
 On Monday, a client asks if you can launch in Hong Kong next month. By Wednesday, you have three supplier quotes, a revised budget in a spreadsheet, and an email moving the deadline forward. On Friday, you need an answer to one question.
