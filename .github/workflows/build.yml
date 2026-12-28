@@ -274,6 +274,11 @@ jobs:
             if grep -q 'electron-builder  version' "$log"; then echo "::error::Installer assembly failed"
             elif grep -q 'build:native' "$log"; then echo "::error::Native helper build failed"
             elif grep -q 'shared-texture' "$log"; then echo "::error::Shared texture build failed"
+            elif grep -q 'Memory artifact checksum mismatch' "$log"; then echo "::error::Memory asset integrity check failed"
+            elif grep -q 'Command failed: curl' "$log"; then echo "::error::Build dependency transfer failed"
+            elif grep -q 'Command failed: tar' "$log"; then echo "::error::Build dependency extraction failed"
+            elif grep -q 'Staged the current DSHark plugin' "$log"; then echo "::error::Desktop packaging failed after plugin staging"
+            elif grep -q 'prepare-memory.mjs' "$log"; then echo "::error::Memory preparation failed"
             else echo "::error::Desktop packaging failed"; fi
             exit 1
           }
