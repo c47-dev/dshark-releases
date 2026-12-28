@@ -6,6 +6,7 @@
   "app/build/apparmor-profile", "app/build/installer.nsh",
   "app/electron-builder.yml", "app/engine",
   "app/package-lock.json", "app/package.json",
+  "app/scripts/prepare-memory.mjs", "app/scripts/check-memory-encoder.mjs",
   "app/scripts/before-pack.mjs", "app/scripts/build-cline-native.mjs",
   "app/scripts/build-computer-bridge.mjs", "app/scripts/computer-helpers.mjs",
   "app/scripts/check-docker-packed.mjs", "app/scripts/check-icon.mjs",
