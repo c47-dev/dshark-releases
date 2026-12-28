@@ -8,9 +8,7 @@ On Monday, a client asks if you can launch in Hong Kong next month. By Wednesday
 
 DSHark is a personal AI assistant built on DeepSeek Harness. Tell **Chief**, your personal agent, what you need. Chief can trace a deadline back to Gmail, build a Bot Team from one prompt, and bring the findings back to Chat. Keep a live dashboard on Home and let Chief flag changes that need a decision.
 
-**Development version · 0.0.12**
-
-[Download DSHark](https://github.com/c47-dev/dshark-releases/releases/latest) · [Get started](#get-started) · [Private Web](web/README.md) · [Build from source](#build-from-source)
+[Download the latest stable release](https://github.com/c47-dev/dshark-releases/releases/latest) · [Get started](#get-started) · [Private Web](web/README.md) · [Build from source](#build-from-source)
 
 ## What would you like to hand off?
 
