@@ -49,7 +49,7 @@
   "dshark/src", "dshark/test/fake-ctx.js",
   "dshark/test/fixtures/office", "dshark/test/github-workspaces.test.js",
   "dshark/test/harness-resolve.mjs", "dshark/test/roster.test.js",
-  "dshark/vendor/isomorphic-git-1.45.0-dshark.1.tgz", "dshark/web-search.js",
+  "dshark/vendor/isomorphic-git-1.45.0-dshark.3.tgz", "dshark/web-search.js",
   "scripts/release-inputs.json", "scripts/run-with-temp.mjs",
   "scripts/settle-test-group.mjs", "start.ps1",
   "web/access-key.mjs", "web/bind-address.mjs",
