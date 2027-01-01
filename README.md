@@ -332,6 +332,6 @@ Local builds are for development. See the [release process](docs/release-policy.
 
 ## License and credits
 
-DSHark is a fork of [DS Bot](https://github.com/Fei2411/DS-Bot). Thank you to the DS Bot contributors.
+DSHark is a fork of [DS Bot](https://github.com/Fei-Craft/DS-Bot). Thank you to the DS Bot contributors.
 
 Licensed under [Apache 2.0](LICENSE). See [NOTICE](NOTICE) for attribution and third-party licenses.
